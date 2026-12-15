@@ -1,0 +1,160 @@
+# Update Log — Program Master SKU (`program-master-sku`)
+
+File ini mencatat setiap perubahan fitur secara kronologis agar mudah ditinjau atau di-undo kapan saja.
+Untuk membatalkan perubahan tertentu, cukup sebutkan nomor step-nya (contoh: **"undo STEP-14"**).
+
+---
+
+### `STEP-01` — Fondasi Aplikasi Master SKU + SQLite + JSON Mirror + Notion Sync (2026-12-13)
+- **Ringkasan:** Membangun aplikasi awal dengan SQLite (`data/master-sku.db`), mirror atomik `data/master-sku.json` ramah AI, import Excel/CSV Shopee, export JSON/CSV, dan sinkronisasi 2 arah ke Notion.
+- **File Terdampak:** `package.json`, `.gitignore`, `.env.example`, `server.js`, `src/db.js`, `src/importer.js`, `src/notion.js`, `src/routes.js`, `public/index.html`, `public/styles.css`, `public/app.js`, `README.md`, `test/api.test.js`.
+- **Catatan Undo:** Fondasi awal project (tidak disarankan di-undo kecuali ingin reset total).
+
+---
+
+### `STEP-02` — Mode Gelap / Dark Mode (2026-12-13)
+- **Ringkasan:** Menambahkan tombol toggle tema (`🌙 Gelap` / `☀️ Terang`) di header dengan penyimpanan preferensi di `localStorage` (`master-sku-theme`).
+- **File Terdampak:** `public/index.html`, `public/styles.css` (`[data-theme="dark"]`), `public/app.js` (`toggleTheme`, `updateThemeToggleLabel`).
+- **Catatan Undo:** Hapus tombol `#btn-theme-toggle` + script init tema di `index.html`, blok `[data-theme="dark"]` di `styles.css`, dan fungsi theme toggle di `app.js`.
+
+---
+
+### `STEP-03` — Perbaikan Sinkronisasi Notion & Progres Live (2026-12-13)
+- **Ringkasan:** Menambahkan auto-setup kolom Notion sebelum Push, retry otomatis saat rate-limit HTTP `429`, fallback format angka, dan indikator progres live saat push ratusan SKU.
+- **File Terdampak:** `src/notion.js` (`syncProgress`, `getSyncProgress`, retry 429), `src/routes.js` (`GET /api/notion/progress`), `public/app.js` (`handleNotionPush` polling).
+- **Catatan Undo:** Hapus endpoint `/api/notion/progress` dan polling di `handleNotionPush()`.
+
+---
+
+### `STEP-04` — Pembersihan Data Sampah, Mode Grup Expand/Collapse, & Cover Notion (2026-12-13)
+- **Ringkasan:** Menyaring baris metadata Shopee saat import, menambahkan `beautifyNotionDatabase` & `archiveNotionPage`, mengaktifkan tombol `🗂️ Mode Grup: OFF/ON` di web app, membersihkan 2 baris metadata dari 599 → 597 SKU, serta memasang cover & icon Notion.
+- **File Terdampak:** `src/importer.js`, `src/notion.js`, `src/routes.js` (`POST /api/notion/beautify`), `public/index.html`, `public/styles.css`, `public/app.js`.
+- **Catatan Undo:** Hapus `#btn-toggle-group` + `#btn-notion-beautify`, rute `/api/notion/beautify`, dan logika grouping di `renderTable()`.
+
+---
+
+### `STEP-05` — Penataan 3 Tab View di Database Notion via Notion MCP (2026-12-13)
+- **Ringkasan:** Mengatur database Notion `Master SKU produk` menjadi 3 tab view: `📦 Semua Produk` (Group by `Tipe SKU`), `🗂️ Produk Bervarian` (Group by `SKU Induk`), dan `🏷️ Siap Packing`.
+- **File Terdampak:** Konfigurasi view langsung di workspace Notion (bukan file lokal).
+- **Catatan Undo:** Hapus/ubah view langsung di UI Notion atau via `notion-update-view`.
+
+---
+
+### `STEP-06` — Filter Urutan (Sort) Natural Numerik & Alfabetis (2026-12-13)
+- **Ringkasan:** Menambahkan dropdown `#filter-sort` (`Terbaru Diubah`, `SKU Kecil → Besar`, `SKU Besar → Kecil`, `Nama A → Z / Z → A`, `Harga Jual`) dengan pengurutan numerik alami untuk kode SKU dan penyimpanan di `localStorage`.
+- **File Terdampak:** `src/db.js` (`listSkus`), `public/index.html` (`#filter-sort`), `public/app.js`, `test/api.test.js` (test #9).
+- **Catatan Undo:** Hapus `#filter-sort` dari UI dan logika `localeCompare` di `listSkus()`.
+
+---
+
+### `STEP-07` — Filter Awalan SKU (Prefix) (2026-12-13)
+- **Ringkasan:** Menambahkan dropdown `#filter-prefix` (`LKG`, `ACC`, `KBL`, `TG`, dll.) lengkap dengan jumlah item per awalan.
+- **File Terdampak:** `src/db.js` (`listSkus`, `getStats`), `src/routes.js`, `public/index.html` (`#filter-prefix`), `public/app.js` (`renderPrefixOptions`), `test/api.test.js` (test #10).
+- **Catatan Undo:** Hapus `#filter-prefix` dan parameter `prefix` di `listSkus`/`getStats`.
+
+---
+
+### `STEP-08` — Filter Produk Aktif/Arsip, 1-Klik Arsipkan, & Arsipkan Massal (2026-12-13)
+- **Ringkasan:** Default tampilan ke Produk Aktif saja, menambahkan pilihan Arsip/Semua, tombol 1-klik `Arsipkan`/`Aktifkan`, serta checkbox + bar `Arsipkan Massal` / `Aktifkan Kembali`.
+- **File Terdampak:** `src/db.js` (`bulkSetActive`, `status` filter), `src/routes.js` (`POST /api/skus/bulk-status`), `public/index.html`, `public/styles.css`, `public/app.js`, `test/api.test.js` (test #11).
+- **Catatan Undo:** Hapus `#filter-status`, `#bulk-action-bar`, `POST /api/skus/bulk-status`, dan `bulkSetActive`.
+
+---
+
+### `STEP-09` — File Batch Launcher Windows (2026-12-13)
+- **Ringkasan:** Membuat file launcher double-click untuk menyalakan server lokal dan membuka browser ke `http://localhost:3000`.
+- **File Terdampak:** `Buka Master SKU.bat`.
+- **Catatan Undo:** Hapus file `Buka Master SKU.bat`.
+
+---
+
+### `STEP-10` — Modul Barang Masuk / Restok + HPP Rata-Rata Tertimbang + Dropdown 5x Log Supplier (2026-12-14)
+- **Ringkasan:** Menambahkan tabel `restock_logs`, kolom `stock_qty`, `last_buy_price`, `last_supplier`, `last_restock_at`, perhitungan otomatis HPP Rata-Rata Tertimbang (*Moving Average*), tab `🚚 Barang Masuk / Restok`, modal input dengan simulasi live, serta dropdown ringkas `<details>` 5 transaksi kulakan & supplier terakhir di tabel SKU utama & modal Edit.
+- **File Terdampak:** `src/db.js`, `src/importer.js`, `src/routes.js` (`/api/restocks`), `public/index.html`, `public/styles.css`, `public/app.js`, `test/api.test.js` (test #12 & #13).
+- **Catatan Undo:** Hapus tab `#tab-restocks`, modal `#modal-restock`, rute `/api/restocks`, dan fungsi `recordRestock`/`listRestockLogs` (tabel `restock_logs` boleh dibiarkan agar riwayat tidak hilang).
+
+---
+
+### `STEP-11` — Harga Offline, Harga Grosir, & Tab Daftar Harga Offline (2026-12-14)
+- **Ringkasan:** Menambahkan kolom `offline_price` & `wholesale_price` di tampilan bertumpuk kolom `Harga Jual (On / Off)`, form Tambah/Edit SKU, importer/export, serta tab khusus kasir `🏪 Daftar Harga Offline` tanpa Harga Modal & Supplier.
+- **File Terdampak:** `src/db.js`, `src/importer.js`, `public/index.html`, `public/app.js`, `test/api.test.js` (test #14).
+- **Catatan Undo:** Hapus tab `#tab-offline`, input `#field-offline-price` & `#field-wholesale-price`, dan tampilan bertumpuk di `renderRowHtml`.
+
+---
+
+### `STEP-12` — Perbaikan Duplikasi `public/app.js` (2026-12-14)
+- **Ringkasan:** Menulis ulang `public/app.js` secara bersih untuk mengatasi `SyntaxError: Identifier 'switchTab' has already been declared` sehingga seluruh 596 produk tampil kembali.
+- **File Terdampak:** `public/app.js`.
+- **Catatan Undo:** Tidak perlu di-undo (bug fix).
+
+---
+
+### `STEP-13` — Integrasi Shopee Open Platform v2 (OAuth, Sync Foto & Zoom, Pesanan, & Auto-Sync Stok) (2026-12-15)
+- **Ringkasan:** Menambahkan konektor Shopee Open Platform v2 (HMAC-SHA256 + OAuth + auto-refresh token), kolom `image_url`, `shopee_item_id`, `shopee_model_id`, `shopee_synced_at`, tabel `shopee_orders` dengan potong stok idempoten, auto-sync stok ke Shopee saat ubah stok / restok, thumbnail + zoom preview foto produk di tabel SKU, tab `🛒 Pesanan Shopee`, serta modal `#modal-shopee`.
+- **File Terdampak:** `.gitignore`, `src/shopee.js`, `src/db.js`, `src/routes.js` (`/api/shopee/*`), `public/index.html`, `public/styles.css`, `public/app.js`, `test/api.test.js` (test #16).
+- **Catatan Undo:** Hapus `src/shopee.js`, rute `/api/shopee/*`, pemanggilan `pushStockToShopee` di `PUT /api/skus/:id` & `POST /api/restocks`, serta `#tab-orders`, `#modal-shopee`, `#modal-image-preview`.
+
+---
+
+### `STEP-14` — Export & Template Excel (`.xlsx`) Rapi Per Kolom (2026-12-15)
+- **Ringkasan:** Menambahkan `Export Excel (.xlsx)` (`GET /api/export/xlsx`) dan `Template Bulk Update (.xlsx)` 2-sheet (`GET /api/export/template-xlsx`) agar tiap field terpisah rapi per kolom saat dibuka di Excel Windows Indonesia.
+- **File Terdampak:** `src/importer.js` (`generateXlsxExport`, `generateTemplateXlsx`), `src/routes.js`, `public/index.html`, `public/app.js`, `test/api.test.js` (test #17).
+- **Catatan Undo:** Hapus `generateXlsxExport`/`generateTemplateXlsx`, endpoint `/api/export/xlsx` & `/api/export/template-xlsx`, serta tombol `#btn-export-xlsx`.
+
+
+---
+
+### `STEP-15` — Dropdown Excel Asli pada Kolom `Tipe SKU` (2026-12-15)
+- **Ringkasan:** Mengganti generator `.xlsx` pada Export Excel & Template Bulk Update ke `exceljs` agar kolom `Tipe SKU` (kolom `C`) memiliki dropdown pilihan (`tunggal`, `induk`, `varian`) + freeze header baris 1 + font header tebal.
+- **File Terdampak:** `package.json` (`exceljs`), `src/importer.js` (`generateXlsxExport`, `generateTemplateXlsx`), `src/routes.js`, `test/api.test.js` (test #17).
+- **Catatan Undo:** Kembalikan `generateXlsxExport`/`generateTemplateXlsx` ke versi sinkron `XLSX.write` di `STEP-14` dan hapus `asyncHandler` pada `/export/xlsx` & `/export/template-xlsx`.
+
+
+---
+
+### `STEP-16` — Fitur "Tempel Link Callback" OAuth Shopee untuk Localhost (2026-12-15)
+- **Ringkasan:** Mengubah default `redirect_url` Shopee menjadi `https://example.com` (sesuai syarat domain publik `https://` di Shopee Open Platform), membuka otorisasi OAuth di tab baru, dan menambahkan kotak **Tempel Link Callback** (`POST /api/shopee/callback-manual`) agar bisa langsung menukar `code` & `shop_id` tanpa perlu VPS/domain sendiri.
+- **File Terdampak:** `src/shopee.js`, `src/routes.js` (`POST /api/shopee/callback-manual`), `public/index.html`, `public/app.js` (`handleConnectShopeeOAuth`, `handleFinishShopeeManualOAuth`), `test/api.test.js` (test #16).
+- **Catatan Undo:** Hapus `POST /api/shopee/callback-manual`, kotak `#shopee-callback-url` & `#btn-shopee-finish-oauth`, dan kembalikan `window.location.href = res.url` di `handleConnectShopeeOAuth()`.
+
+
+---
+
+### `STEP-17` — Rebranding Nama Program Menjadi "LKO Omnichannel" (2026-12-15)
+- **Ringkasan:** Mengubah nama tampilan aplikasi, logo badge (`LKO`), judul tab browser, deskripsi, log startup server, dan membuat launcher `Buka LKO Omnichannel.bat` (tanpa mengubah folder `program-master-sku/` agar tidak memutus shortcut/integrasi lokal).
+- **File Terdampak:** `public/index.html`, `server.js`, `package.json`, `README.md`, `Buka Master SKU.bat`, `Buka LKO Omnichannel.bat`.
+- **Catatan Undo:** Kembalikan teks `LKO Omnichannel` / `LKO` ke `Master Katalog & SKU` / `SKU` dan hapus `Buka LKO Omnichannel.bat`.
+
+
+---
+
+## STEP-18 — Laporan Rangkuman Harga Shipment & Reminder Notion (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Membuat script generator laporan [scripts/generate-shipment-reports.mjs](file:///d:/AntiGravity/Agentic%20Workflow/program-master-sku/scripts/generate-shipment-reports.mjs) untuk membaca `Shipment_Rapi.xlsx` (8.586 baris, Mei 2022 – Nov 2026) dan mencocokkannya secara *read-only* dengan 596 SKU di `data/master-sku.db`.
+  - Menghasilkan 3 file Excel terstruktur di folder `laporan-kulakan/`:
+    1. `1_Harga_SKU_Existing_LKO.xlsx` (**420 SKU** existing siap upload ke LKO Omnichannel dengan harga beli terakhir, tanggal kulakan terakhir, & supplier terakhir).
+    2. `2_Harga_SKU_Baru_Belum_di_LKO.xlsx` (**19 SKU** baru 2025–2026 yang belum ada di LKO Omnichannel).
+    3. `3_Review_Produk_Bundling.xlsx` (**86 SKU** terindikasi bundling lengkap dengan dropdown `Dijual Per (Dropdown)` di kolom K, `Pembagi Custom` di kolom L, dan rumus otomatis `Harga Modal Final (Rp)` di kolom M).
+  - Menyimpan daftar **64 Master SKU dengan multi-varian harga** ke `laporan-kulakan/multi-variant-skipped.json` & [4_Reminder_64_SKU_Multi_Varian.md](file:///d:/AntiGravity/Agentic%20Workflow/program-master-sku/laporan-kulakan/4_Reminder_64_SKU_Multi_Varian.md), serta menambahkannya ke halaman Notion **Bank Ide Spontan** (`https://app.notion.com/p/4356cf5059d381bcada1fe7e9fcf9742`).
+  - Menjaga `LKG-381` dan `LKG-409` tetap terpisah sebagai 2 produk berbeda, serta mengabaikan 30 SKU lama/typo.
+- **File yang Ditambah / Diubah:**
+  - `scripts/generate-shipment-reports.mjs` (baru)
+  - `laporan-kulakan/1_Harga_SKU_Existing_LKO.xlsx` (baru)
+  - `laporan-kulakan/2_Harga_SKU_Baru_Belum_di_LKO.xlsx` (baru)
+  - `laporan-kulakan/3_Review_Produk_Bundling.xlsx` (baru)
+  - `laporan-kulakan/4_Reminder_64_SKU_Multi_Varian.md` (baru)
+  - `laporan-kulakan/multi-variant-skipped.json` (baru)
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Hapus folder `laporan-kulakan/` dan `scripts/generate-shipment-reports.mjs`, lalu hapus bagian `Reminder: Rapikan 64 Master SKU` di halaman Notion Bank Ide Spontan.
+
+---
+
+## STEP-19 — Inisialisasi Git & Push ke GitHub (`LKO-Omnichannel`) (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Menambahkan `laporan-kulakan/` ke `.gitignore` agar laporan harga kulakan & supplier tetap tersimpan lokal dan tidak ikut ter-push.
+  - Menginisialisasi repository Git (`branch: main`) di folder `program-master-sku/` dan menghubungkannya ke `https://github.com/Tanukazaki/LKO-Omnichannel.git`.
+  - Melakukan *initial commit* dan *push* seluruh kode sumber aplikasi, script, dan unit test (tanpa file rahasia `.env`, `data/*.db`, `data/*config.json`, `node_modules/`, maupun `laporan-kulakan/`).
+- **File yang Ditambah / Diubah:**
+  - `.gitignore` (menambahkan `laporan-kulakan/`)
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Hapus folder `.git` jika ingin melepas koneksi Git lokal, atau `git remote remove origin` untuk melepas remote.

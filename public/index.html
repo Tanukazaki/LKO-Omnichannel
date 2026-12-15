@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LKO Omnichannel — Master SKU, Stok &amp; Marketplace</title>
+  <script>
+    (function () {
+      var saved = localStorage.getItem('master-sku-theme');
+      var theme = saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">LKO</div>
+        <div>
+          <h1>LKO Omnichannel</h1>
+          <p class="subtitle">Master SKU · Stok &amp; Restok · Shopee &amp; Notion Sync</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-theme-toggle" class="btn btn-ghost" type="button" title="Ganti Mode Gelap / Terang" aria-label="Ganti tema">🌙 Gelap</button>
+        <button id="btn-shopee-status" class="status-pill status-disconnected" type="button" title="Pengaturan &amp; Sinkronisasi Shopee">
+          <span class="dot"></span>
+          <span id="shopee-status-text">Shopee: Belum Terhubung</span>
+        </button>
+        <button id="btn-notion-status" class="status-pill status-disconnected" type="button" title="Pengaturan &amp; Sinkronisasi Notion">
+          <span class="dot"></span>
+          <span id="notion-status-text">Notion: Belum Terhubung</span>
+        </button>
+        <div class="export-group">
+          <a href="/api/export/json?download=1" class="btn btn-ghost" title="Download data/master-sku.json">Export JSON</a>
+          <a id="btn-export-xlsx" href="/api/export/xlsx" class="btn btn-ghost" title="Download Excel (.xlsx) rapi per kolom">Export Excel (.xlsx)</a>
+          <a id="btn-export-csv" href="/api/export/csv" class="btn btn-ghost" title="Download CSV">Export CSV</a>
+        </div>
+        <button id="btn-open-import" class="btn btn-secondary" type="button">Import Excel/CSV</button>
+        <button id="btn-open-restock" class="btn btn-secondary" type="button">+ Barang Masuk</button>
+        <button id="btn-open-add" class="btn btn-primary" type="button">+ Tambah SKU</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Stats Cards -->
+    <section class="stats-grid" aria-label="Ringkasan Data SKU">
+      <div class="stat-card">
+        <span class="stat-label">Total SKU</span>
+        <strong class="stat-value" id="stat-total">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">SKU Induk</span>
+        <strong class="stat-value" id="stat-induk">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">SKU Varian</span>
+        <strong class="stat-value" id="stat-varian">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Kategori</span>
+        <strong class="stat-value" id="stat-categories">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Belum Sync Notion</span>
+        <strong class="stat-value stat-warn" id="stat-pending">0</strong>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs" aria-label="Menu Utama">
+      <button id="nav-tab-skus" class="nav-tab active" data-tab="skus" type="button">📦 Master SKU</button>
+      <button id="nav-tab-restocks" class="nav-tab" data-tab="restocks" type="button">🚚 Barang Masuk / Restok</button>
+      <button id="nav-tab-offline" class="nav-tab" data-tab="offline" type="button">🏪 Daftar Harga Offline</button>
+      <button id="nav-tab-orders" class="nav-tab" data-tab="orders" type="button">🛒 Pesanan Shopee</button>
+      <button id="nav-tab-sales" class="nav-tab" data-tab="sales" type="button">🧾 Laporan Penjualan</button>
+    </nav>
+
+    <div id="tab-skus">
+    <!-- Search & Filters -->
+    <section class="toolbar card">
+      <div class="search-box">
+        <input
+          id="search-input"
+          type="search"
+          placeholder="Cari SKU, Nama Produk, Varian, atau Alias Packing... (tekan /)"
+          autocomplete="off"
+        />
+      </div>
+      <div class="filters">
+        <select id="filter-status" aria-label="Filter Status Produk">
+          <option value="active" selected>Produk Aktif</option>
+          <option value="archived">Arsip (Nonaktif)</option>
+          <option value="all">Semua (Aktif &amp; Arsip)</option>
+        </select>
+        <select id="filter-prefix" aria-label="Filter Awalan SKU">
+          <option value="">Semua Awalan SKU</option>
+        </select>
+        <select id="filter-category" aria-label="Filter Kategori">
+          <option value="">Semua Kategori</option>
+        </select>
+        <select id="filter-type" aria-label="Filter Tipe SKU">
+          <option value="">Semua Tipe</option>
+          <option value="tunggal">Tunggal</option>
+          <option value="induk">Induk</option>
+          <option value="varian">Varian</option>
+        </select>
+        <select id="filter-sync" aria-label="Filter Status Notion">
+          <option value="">Semua Status Notion</option>
+          <option value="pending">Pending</option>
+          <option value="synced">Synced</option>
+          <option value="error">Error</option>
+        </select>
+        <select id="filter-sort" aria-label="Urutkan">
+          <option value="updated_at:desc">Terbaru Diubah</option>
+          <option value="sku:asc">SKU: Kecil → Besar (A–Z)</option>
+          <option value="sku:desc">SKU: Besar → Kecil (Z–A)</option>
+          <option value="product_name:asc">Nama Produk: A → Z</option>
+          <option value="product_name:desc">Nama Produk: Z → A</option>
+          <option value="sell_price:desc">Harga Jual: Tertinggi</option>
+          <option value="sell_price:asc">Harga Jual: Terendah</option>
+          <option value="offline_price:desc">Harga Offline: Tertinggi</option>
+          <option value="offline_price:asc">Harga Offline: Terendah</option>
+        </select>
+        <button id="btn-toggle-group" class="btn btn-secondary btn-sm" type="button" title="Kelompokkan SKU Induk &amp; Varian">🗂️ Mode Grup: OFF</button>
+        <button id="btn-reset-filter" class="btn btn-ghost btn-sm" type="button">Reset</button>
+      </div>
+    </section>
+
+    <!-- Table / Empty State -->
+    <section class="card table-card">
+      <div id="empty-state" class="empty-state hidden">
+        <div class="empty-icon">📦</div>
+        <h2>Database Master SKU Masih Kosong</h2>
+        <p>Mulai dengan menambahkan SKU pertama secara manual atau import langsung dari file Excel/CSV export Shopee.</p>
+        <div class="empty-actions">
+          <button id="btn-empty-add" class="btn btn-primary" type="button">+ Tambah SKU Pertama</button>
+          <button id="btn-empty-import" class="btn btn-secondary" type="button">Import Excel/CSV Shopee</button>
+          <a href="/api/export/template-xlsx" class="btn btn-ghost">Download Template Excel (.xlsx)</a>
+        </div>
+      </div>
+
+      <div id="bulk-action-bar" class="bulk-bar hidden">
+        <span id="bulk-selected-count">0 SKU dipilih</span>
+        <div class="bulk-bar-actions">
+          <button id="btn-bulk-archive" class="btn btn-secondary btn-sm" type="button">🗄️ Arsipkan Massal</button>
+          <button id="btn-bulk-restore" class="btn btn-secondary btn-sm" type="button">♻️ Aktifkan Kembali</button>
+          <button id="btn-bulk-clear" class="btn btn-ghost btn-sm" type="button">Batal Pilih</button>
+        </div>
+      </div>
+
+      <div id="table-wrapper" class="table-wrapper hidden">
+        <table class="sku-table">
+          <thead>
+            <tr>
+              <th class="check-col"><input type="checkbox" id="select-all-skus" aria-label="Pilih semua" /></th>
+              <th>Nomor SKU</th>
+              <th>Tipe / Induk</th>
+              <th>Nama Produk &amp; Varian</th>
+              <th>Kategori</th>
+              <th>Alias Packing</th>
+              <th class="num">Stok</th>
+              <th class="num">Harga Jual (On / Off)</th>
+              <th class="num">Modal (Avg / Terakhir)</th>
+              <th>Notion</th>
+              <th class="actions-col">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="sku-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+    </div>
+
+    <!-- Tab Barang Masuk / Restok -->
+    <section id="tab-restocks" class="hidden">
+      <div class="toolbar card" style="margin-bottom: 16px;">
+        <div class="search-box">
+          <input
+            id="restock-search"
+            type="search"
+            placeholder="Cari riwayat restok (SKU, Nama Produk, atau Supplier)..."
+            autocomplete="off"
+          />
+        </div>
+        <div class="filters">
+          <select id="restock-filter-supplier" aria-label="Filter Supplier">
+            <option value="">Semua Supplier</option>
+          </select>
+          <button id="btn-tab-open-restock" class="btn btn-primary btn-sm" type="button">+ Catat Barang Masuk</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div id="restock-empty-state" class="empty-state hidden">
+          <div class="empty-icon">🚚</div>
+          <h2>Belum Ada Riwayat Barang Masuk</h2>
+          <p>Catat kulakan baru untuk menghitung HPP Rata-Rata Tertimbang secara otomatis serta menyimpan harga beli &amp; supplier terakhir.</p>
+          <button id="btn-empty-restock" class="btn btn-primary" type="button">+ Catat Barang Masuk Pertama</button>
+        </div>
+        <div id="restock-table-wrapper" class="table-wrapper hidden">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>SKU &amp; Produk</th>
+                <th>Supplier</th>
+                <th class="num">Qty Masuk</th>
+                <th class="num">Harga Beli/pcs</th>
+                <th class="num">Total Kulakan</th>
+                <th class="num">Stok (Sebelum → Sesudah)</th>
+                <th class="num">HPP Avg (Sebelum → Sesudah)</th>
+                <th class="actions-col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="restock-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab Daftar Harga Offline (Aman untuk Kasir / Pembeli) -->
+    <section id="tab-offline" class="hidden">
+      <div class="toolbar card" style="margin-bottom: 16px;">
+        <div class="search-box">
+          <input
+            id="offline-search"
+            type="search"
+            placeholder="Cari cepat SKU, Nama Produk, atau Alias untuk Kasir / Pembeli Offline..."
+            autocomplete="off"
+          />
+        </div>
+        <div class="filters">
+          <span class="muted-text">Tampilan kasir: Harga Modal &amp; Supplier disembunyikan</span>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-wrapper">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>Nomor SKU</th>
+                <th>Nama Produk &amp; Varian</th>
+                <th>Kategori</th>
+                <th class="num">Stok</th>
+                <th class="num">Harga Offline</th>
+                <th class="num">Harga Grosir</th>
+              </tr>
+            </thead>
+            <tbody id="offline-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab Pesanan Shopee -->
+    <section id="tab-orders" class="hidden">
+      <div class="toolbar card" style="margin-bottom: 16px;">
+        <div class="search-box">
+          <input
+            id="order-search"
+            type="search"
+            placeholder="Cari No. Pesanan Shopee, Pembeli, Resi, atau SKU..."
+            autocomplete="off"
+          />
+        </div>
+        <div class="filters">
+          <select id="order-filter-status" aria-label="Filter Status Pesanan">
+            <option value="">Semua Status</option>
+            <option value="READY_TO_SHIP">Siap Dikirim (READY_TO_SHIP)</option>
+            <option value="PROCESSED">Diproses (PROCESSED)</option>
+            <option value="SHIPPED">Dikirim (SHIPPED)</option>
+            <option value="COMPLETED">Selesai (COMPLETED)</option>
+            <option value="CANCELLED">Dibatalkan (CANCELLED)</option>
+          </select>
+          <select id="order-sync-days" aria-label="Rentang Hari Tarik Pesanan">
+            <option value="7">7 Hari Terakhir</option>
+            <option value="14" selected>14 Hari Terakhir</option>
+          </select>
+          <button id="btn-sync-orders" class="btn btn-primary btn-sm" type="button">🔄 Tarik Pesanan Shopee</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div id="orders-empty-state" class="empty-state hidden">
+          <div class="empty-icon">🛒</div>
+          <h2>Belum Ada Pesanan Shopee Tersinkron</h2>
+          <p>Hubungkan toko Shopee Anda di tombol <strong>Shopee</strong> di kanan atas, lalu klik <strong>Tarik Pesanan Shopee</strong>.</p>
+          <button id="btn-empty-sync-orders" class="btn btn-primary" type="button">🔄 Tarik Pesanan Shopee</button>
+        </div>
+        <div id="orders-table-wrapper" class="table-wrapper hidden">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>No. Pesanan &amp; Tanggal</th>
+                <th>Status</th>
+                <th>Pembeli</th>
+                <th>Item Produk (Alias Packing)</th>
+                <th>Kurir &amp; Resi</th>
+                <th class="num">Total</th>
+                <th>Stok</th>
+              </tr>
+            </thead>
+            <tbody id="orders-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab Laporan Penjualan (Auto-Input dari Invoice Thermal / Offline) -->
+    <section id="tab-sales" class="hidden">
+      <div class="stats-grid" style="margin-bottom: 16px;">
+        <div class="stat-card">
+          <span class="stat-label">Total Transaksi</span>
+          <strong class="stat-value" id="sales-stat-orders">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Qty Terjual</span>
+          <strong class="stat-value" id="sales-stat-qty">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Total Omzet</span>
+          <strong class="stat-value" id="sales-stat-revenue">Rp 0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Estimasi Laba</span>
+          <strong class="stat-value" id="sales-stat-profit">Rp 0</strong>
+        </div>
+      </div>
+
+      <div class="toolbar card" style="margin-bottom: 16px;">
+        <div class="search-box">
+          <input
+            id="sales-search"
+            type="search"
+            placeholder="Cari No. Invoice, Pembeli, SKU, atau Nama Produk..."
+            autocomplete="off"
+          />
+        </div>
+        <div class="filters">
+          <input id="sales-date-from" type="date" aria-label="Dari Tanggal" />
+          <input id="sales-date-to" type="date" aria-label="Sampai Tanggal" />
+          <select id="sales-channel-filter" aria-label="Filter Channel">
+            <option value="">Semua Channel</option>
+            <option value="offline">Offline</option>
+            <option value="online">Online</option>
+          </select>
+          <button id="btn-sales-refresh" class="btn btn-secondary" type="button">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-wrapper">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>No. Invoice</th>
+                <th>Channel</th>
+                <th>Pembeli</th>
+                <th>Item Terjual</th>
+                <th class="num">Total Omzet</th>
+                <th class="num">Estimasi Laba</th>
+                <th class="actions-col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="sales-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Tambah / Edit SKU -->
+  <div id="modal-sku" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sku-title">
+    <div class="modal-backdrop" data-close="modal-sku"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="modal-sku-title">Tambah SKU Baru</h3>
+        <button class="modal-close" type="button" data-close="modal-sku">&times;</button>
+      </div>
+      <form id="form-sku" class="modal-body">
+        <input type="hidden" id="sku-id" />
+
+        <div class="form-row">
+          <div class="form-group flex-2">
+            <label for="field-sku">Nomor SKU <span class="req">*</span></label>
+            <div class="input-with-btn">
+              <input id="field-sku" type="text" placeholder="Contoh: LKG-001" required autocomplete="off" />
+              <button id="btn-auto-sku" type="button" class="btn btn-secondary btn-sm" title="Generate kode SKU berikutnya">Auto</button>
+            </div>
+            <small id="sku-dup-hint" class="field-hint"></small>
+          </div>
+
+          <div class="form-group flex-1">
+            <label for="field-sku-type">Tipe SKU</label>
+            <select id="field-sku-type">
+              <option value="tunggal">Tunggal</option>
+              <option value="induk">Induk</option>
+              <option value="varian">Varian</option>
+            </select>
+          </div>
+
+          <div class="form-group flex-1">
+            <label for="field-parent-sku">SKU Induk</label>
+            <input id="field-parent-sku" type="text" placeholder="Opsional (LKG-000)" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-2">
+            <label for="field-product-name">Nama Produk <span class="req">*</span></label>
+            <input id="field-product-name" type="text" placeholder="Contoh: Legging Wanita Polos" required />
+          </div>
+          <div class="form-group flex-1">
+            <label for="field-variant-name">Varian</label>
+            <input id="field-variant-name" type="text" placeholder="Contoh: Hitam - XL" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="field-category">Kategori</label>
+            <input id="field-category" type="text" list="category-datalist" placeholder="Contoh: Pakaian Wanita" />
+            <datalist id="category-datalist"></datalist>
+          </div>
+          <div class="form-group flex-1">
+            <label for="field-packing-alias">Alias / Nama Singkat Packing</label>
+            <input id="field-packing-alias" type="text" placeholder="Contoh: LEG POL HTM XL" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="field-sell-price">Harga Online (Rp)</label>
+            <input id="field-sell-price" type="number" min="0" step="1" placeholder="Opsional" />
+          </div>
+          <div class="form-group flex-1">
+            <label for="field-offline-price">Harga Offline (Rp)</label>
+            <input id="field-offline-price" type="number" min="0" step="1" placeholder="Opsional" />
+          </div>
+          <div class="form-group flex-1">
+            <label for="field-wholesale-price">Harga Grosir (Rp)</label>
+            <input id="field-wholesale-price" type="number" min="0" step="1" placeholder="Opsional" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="field-cost-price">Harga Modal Avg (Rp)</label>
+            <input id="field-cost-price" type="number" min="0" step="1" placeholder="Opsional" />
+          </div>
+          <div class="form-group flex-1">
+            <label for="field-stock-qty">Stok Gudang (pcs)</label>
+            <input id="field-stock-qty" type="number" min="0" step="1" placeholder="0" />
+          </div>
+        </div>
+
+        <div id="sku-cost-summary" class="calc-preview-box hidden"></div>
+
+        <div class="form-group">
+          <label for="field-notes">Catatan</label>
+          <textarea id="field-notes" rows="2" placeholder="Catatan tambahan (opsional)"></textarea>
+        </div>
+
+        <div class="form-row align-center justify-between">
+          <label class="checkbox-label">
+            <input id="field-active" type="checkbox" checked />
+            <span>Produk Aktif</span>
+          </label>
+          <label id="wrap-save-another" class="checkbox-label">
+            <input id="field-save-another" type="checkbox" />
+            <span>Simpan &amp; Tambah Lagi</span>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-sku">Batal</button>
+          <button type="submit" id="btn-save-sku" class="btn btn-primary">Simpan SKU</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Import Excel / CSV Shopee -->
+  <div id="modal-import" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-import-title">
+    <div class="modal-backdrop" data-close="modal-import"></div>
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <h3 id="modal-import-title">Import Massal Excel / CSV Shopee</h3>
+        <button class="modal-close" type="button" data-close="modal-import">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="import-upload-box">
+          <div>
+            <label for="import-file" class="btn btn-secondary">Pilih File (.xlsx, .xls, .csv)</label>
+            <input id="import-file" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+            <span id="import-filename" class="muted-text">Belum ada file dipilih</span>
+          </div>
+          <a href="/api/export/template-xlsx" class="link-btn">Download Template Excel (.xlsx)</a>
+        </div>
+
+        <div id="import-mapping-section" class="hidden">
+          <h4 class="section-subtitle">Pemetaan Kolom (Otomatis)</h4>
+          <div id="import-mapping-grid" class="mapping-grid"></div>
+
+          <div class="import-options-bar">
+            <label class="inline-label">
+              <span>Jika SKU sudah ada di database:</span>
+              <select id="import-dup-strategy">
+                <option value="skip">Lewati SKU duplikat</option>
+                <option value="update">Update data SKU yang sudah ada</option>
+              </select>
+            </label>
+            <button id="btn-repreview" type="button" class="btn btn-ghost btn-sm">Refresh Preview</button>
+          </div>
+
+          <div id="import-summary" class="import-summary"></div>
+
+          <div class="preview-table-wrap">
+            <table class="sku-table compact">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Status</th>
+                  <th>SKU</th>
+                  <th>Nama Produk</th>
+                  <th>Varian</th>
+                  <th>Alias Packing</th>
+                  <th class="num">Harga Jual</th>
+                </tr>
+              </thead>
+              <tbody id="import-preview-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="modal-import">Tutup</button>
+        <button type="button" id="btn-commit-import" class="btn btn-primary" disabled>Import Sekarang</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Pengaturan & Sync Notion -->
+  <div id="modal-notion" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-notion-title">
+    <div class="modal-backdrop" data-close="modal-notion"></div>
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <h3 id="modal-notion-title">Pengaturan &amp; Sinkronisasi Notion</h3>
+        <button class="modal-close" type="button" data-close="modal-notion">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="notion-guide">
+          <strong>Cara Menghubungkan ke Notion (3 Langkah):</strong>
+          <ol>
+            <li>Buat Internal Integration di <em>notion.so/my-integrations</em> lalu salin <strong>Internal Integration Secret</strong>.</li>
+            <li>Buka Database Master SKU di Notion &rarr; klik menu <code>...</code> (kanan atas) &rarr; <strong>Connections</strong> &rarr; hubungkan ke integration Anda.</li>
+            <li>Salin URL atau ID Database Notion di bawah ini, simpan, lalu klik <strong>Auto-Setup Kolom Database</strong>.</li>
+          </ol>
+        </div>
+
+        <form id="form-notion">
+          <div class="form-row">
+            <div class="form-group flex-1">
+              <label for="notion-api-key">Notion Integration Token</label>
+              <input id="notion-api-key" type="password" placeholder="secret_... atau ntn_..." autocomplete="off" />
+              <small id="notion-key-hint" class="field-hint"></small>
+            </div>
+            <div class="form-group flex-1">
+              <label for="notion-db-id">Database ID atau URL Database Notion</label>
+              <input id="notion-db-id" type="text" placeholder="Tempel URL database atau 32-char ID" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="form-row align-center justify-between">
+            <label class="checkbox-label">
+              <input id="notion-auto-sync" type="checkbox" />
+              <span>Auto-sync ke Notion setiap kali tambah/edit SKU</span>
+            </label>
+            <span id="notion-last-sync" class="muted-text"></span>
+          </div>
+
+          <div class="notion-actions-bar">
+            <button type="submit" class="btn btn-primary">Simpan Konfigurasi</button>
+            <button type="button" id="btn-notion-test" class="btn btn-secondary">Test Koneksi</button>
+            <button type="button" id="btn-notion-schema" class="btn btn-secondary">Auto-Setup Kolom Database</button>
+            <button type="button" id="btn-notion-beautify" class="btn btn-secondary">Percantik Cover &amp; Icon</button>
+          </div>
+        </form>
+
+        <hr class="divider" />
+
+        <div class="notion-sync-box">
+          <div>
+            <h4>Sinkronisasi Data</h4>
+            <p class="muted-text">Push mengirim data lokal yang belum tersinkron ke Notion. Pull mengambil data terbaru dari Notion ke SQLite &amp; JSON lokal.</p>
+          </div>
+          <div class="sync-buttons">
+            <button type="button" id="btn-notion-push" class="btn btn-primary">Push Lokal &rarr; Notion</button>
+            <button type="button" id="btn-notion-pull" class="btn btn-secondary">Pull Notion &rarr; Lokal</button>
+          </div>
+        </div>
+
+        <div id="notion-result-box" class="result-box hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="modal-notion">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Pengaturan & Sinkronisasi Shopee -->
+  <div id="modal-shopee" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-shopee-title">
+    <div class="modal-backdrop" data-close="modal-shopee"></div>
+    <div class="modal-panel modal-lg">
+      <div class="modal-header">
+        <h3 id="modal-shopee-title">Pengaturan &amp; Sinkronisasi Shopee Open Platform v2</h3>
+        <button class="modal-close" type="button" data-close="modal-shopee">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="notion-guide">
+          <strong>Cara Menghubungkan Toko Shopee (4 Langkah Praktis):</strong>
+          <ol>
+            <li>Di <em>open.shopee.com</em>, isi <strong>Redirect URL Domain</strong> dengan: <code>https://example.com</code> (lalu Submit/Create App).</li>
+            <li>Salin <strong>Partner ID</strong> &amp; <strong>Partner Key</strong> di bawah ini, pastikan Redirect URL terisi <code>https://example.com</code>, lalu klik <strong>Simpan Konfigurasi</strong>.</li>
+            <li>Klik <strong>🔗 Hubungkan Toko Shopee (OAuth)</strong> → login &amp; klik <strong>Confirm Authorization</strong> di tab baru.</li>
+            <li>Setelah browser pindah ke halaman <code>example.com/?code=...&amp;shop_id=...</code>, <strong>copy seluruh URL dari address bar</strong>, tempel di kotak <em>Tempel Link Callback</em> di bawah, lalu klik <strong>✅ Selesaikan Koneksi</strong>.</li>
+          </ol>
+        </div>
+
+        <form id="form-shopee">
+          <div class="form-row">
+            <div class="form-group flex-1">
+              <label for="shopee-partner-id">Partner ID</label>
+              <input id="shopee-partner-id" type="text" placeholder="Contoh: 2012345" autocomplete="off" />
+            </div>
+            <div class="form-group flex-2">
+              <label for="shopee-partner-key">Partner Key</label>
+              <input id="shopee-partner-key" type="password" placeholder="Masukkan Live Partner Key" autocomplete="off" />
+              <small id="shopee-key-hint" class="field-hint"></small>
+            </div>
+            <div class="form-group flex-1">
+              <label for="shopee-env">Environment</label>
+              <select id="shopee-env">
+                <option value="live">Live (Toko Asli)</option>
+                <option value="sandbox">Sandbox (Uji Coba)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="shopee-redirect-url">Redirect URL (harus sama dengan domain di Shopee Open Platform)</label>
+            <input id="shopee-redirect-url" type="text" value="https://example.com" />
+          </div>
+
+          <div class="form-row align-center justify-between">
+            <label class="checkbox-label">
+              <input id="shopee-auto-sync-stock" type="checkbox" checked />
+              <span>Auto-sync stok ke Shopee saat ubah stok / catat restok</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="shopee-auto-deduct-stock" type="checkbox" checked />
+              <span>Auto-potong stok lokal saat tarik pesanan baru</span>
+            </label>
+          </div>
+
+          <div class="notion-actions-bar">
+            <button type="submit" class="btn btn-primary">Simpan Konfigurasi</button>
+            <button type="button" id="btn-shopee-connect" class="btn btn-secondary">🔗 Hubungkan Toko Shopee (OAuth)</button>
+          </div>
+        </form>
+
+        <div class="form-group" style="margin-top: 6px;">
+          <label for="shopee-callback-url">Tempel Link Callback dari Browser (setelah Confirm Authorization)</label>
+          <div class="input-with-btn">
+            <input id="shopee-callback-url" type="text" placeholder="Tempel URL: https://example.com/?code=...&shop_id=..." autocomplete="off" />
+            <button type="button" id="btn-shopee-finish-oauth" class="btn btn-primary btn-sm">✅ Selesaikan Koneksi</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="notion-sync-box">
+          <div>
+            <h4>Sinkronisasi Produk, Foto &amp; Pesanan</h4>
+            <p id="shopee-shop-info" class="muted-text" style="margin-left:0;">Status: Belum terhubung ke toko Shopee.</p>
+          </div>
+          <div class="sync-buttons">
+            <button type="button" id="btn-shopee-sync-products" class="btn btn-secondary">📦 Sync Produk, Foto &amp; Mapping SKU</button>
+            <button type="button" id="btn-shopee-sync-orders" class="btn btn-primary">🛒 Tarik Pesanan Shopee</button>
+          </div>
+        </div>
+
+        <div id="shopee-result-box" class="result-box hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="modal-shopee">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Zoom Preview Gambar Produk -->
+  <div id="modal-image-preview" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="image-preview-title">
+    <div class="modal-backdrop" data-close="modal-image-preview"></div>
+    <div class="modal-panel" style="max-width: 520px;">
+      <div class="modal-header">
+        <h3 id="image-preview-title">Preview Foto Produk</h3>
+        <button class="modal-close" type="button" data-close="modal-image-preview">&times;</button>
+      </div>
+      <div class="modal-body" style="align-items: center;">
+        <img id="image-preview-img" src="" alt="Preview Produk" class="image-preview-large" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Catat Barang Masuk / Restok -->
+  <div id="modal-restock" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-restock-title">
+    <div class="modal-backdrop" data-close="modal-restock"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="modal-restock-title">Catat Barang Masuk / Restok</h3>
+        <button class="modal-close" type="button" data-close="modal-restock">&times;</button>
+      </div>
+      <form id="form-restock" class="modal-body">
+        <div class="form-group">
+          <label for="restock-sku-search">Cari &amp; Pilih Produk SKU <span class="req">*</span></label>
+          <input id="restock-sku-search" type="search" placeholder="Ketik SKU atau nama produk untuk menyaring daftar..." autocomplete="off" />
+          <select id="restock-sku-id" required></select>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="restock-prev-stock">Sisa Stok Sebelum Restok (pcs)</label>
+            <input id="restock-prev-stock" type="number" min="0" step="1" value="0" />
+            <small class="field-hint" style="color: var(--muted);">Otomatis dari stok saat ini (bisa disesuaikan jika perlu).</small>
+          </div>
+          <div class="form-group flex-1">
+            <label for="restock-qty">Qty Masuk (pcs) <span class="req">*</span></label>
+            <input id="restock-qty" type="number" min="1" step="1" placeholder="Contoh: 700" required />
+          </div>
+          <div class="form-group flex-1">
+            <label for="restock-unit-price">Harga Beli / pcs (Rp) <span class="req">*</span></label>
+            <input id="restock-unit-price" type="number" min="0" step="1" placeholder="Contoh: 350" required />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-2">
+            <label for="restock-supplier">Nama Supplier / Toko Kulakan</label>
+            <input id="restock-supplier" type="text" list="supplier-datalist" placeholder="Contoh: Toko Grosir Jaya (Tanah Abang)" />
+            <datalist id="supplier-datalist"></datalist>
+          </div>
+          <div class="form-group flex-1">
+            <label for="restock-date">Tanggal Restok</label>
+            <input id="restock-date" type="date" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="restock-notes">Catatan</label>
+          <input id="restock-notes" type="text" placeholder="Opsional (misal: No. Nota / Ongkir)" />
+        </div>
+
+        <div id="restock-calc-preview" class="calc-preview-box">
+          Isi Qty Masuk &amp; Harga Beli untuk melihat simulasi HPP Rata-Rata Tertimbang baru.
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-restock">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan Barang Masuk</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

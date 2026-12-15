@@ -1,0 +1,10 @@
+node_modules/
+.env
+data/*.db
+data/*.db-*
+data/notion-config.json
+data/shopee-config.json
+data/master-sku.json
+data/*.tmp
+
+laporan-kulakan/
