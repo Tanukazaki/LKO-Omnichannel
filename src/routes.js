@@ -16,6 +16,9 @@ import {
   listRestockLogs,
   getSuppliers,
   deleteRestockLog,
+  quickUpdateSku,
+  recordStockOpname,
+  listStockOpnames,
   syncSaleFromInvoice,
   listSalesOrders,
   deleteSaleOrder,
@@ -85,6 +88,7 @@ export function createApiRouter() {
       sku_type: req.query.sku_type,
       sync_status: req.query.sync_status,
       status: req.query.status,
+      stock_filter: req.query.stock_filter,
       active_only: req.query.active_only,
       sort: req.query.sort,
       order: req.query.order
@@ -197,6 +201,50 @@ export function createApiRouter() {
     const deleted = deleteSku(req.params.id);
     res.json({ ok: true, deleted });
   });
+
+  router.patch(
+    '/skus/:id/quick',
+    asyncHandler(async (req, res) => {
+      const updated = quickUpdateSku(req.params.id, req.body || {});
+      let shopeeStockSync = null;
+      if (req.body?.stock_qty !== undefined && updated?.shopee_item_id) {
+        const spCfg = getShopeeConfig();
+        if (spCfg.auto_sync_stock && spCfg.access_token && spCfg.shop_id) {
+          try {
+            shopeeStockSync = await pushStockToShopee(updated);
+          } catch (err) {
+            shopeeStockSync = { error: err.message };
+          }
+        }
+      }
+      res.json({ ok: true, item: updated, shopee_stock_sync: shopeeStockSync });
+    })
+  );
+
+  // --- Stock Opname Endpoints ---
+  router.get('/opnames', (req, res) => {
+    const items = listStockOpnames({ q: req.query.q, limit: req.query.limit });
+    res.json({ ok: true, items });
+  });
+
+  router.post(
+    '/opnames',
+    asyncHandler(async (req, res) => {
+      const result = recordStockOpname(req.body || {});
+      let shopeeStockSync = null;
+      if (result.item?.shopee_item_id) {
+        const spCfg = getShopeeConfig();
+        if (spCfg.auto_sync_stock && spCfg.access_token && spCfg.shop_id) {
+          try {
+            shopeeStockSync = await pushStockToShopee(result.item);
+          } catch (err) {
+            shopeeStockSync = { error: err.message };
+          }
+        }
+      }
+      res.status(201).json({ ok: true, ...result, shopee_stock_sync: shopeeStockSync });
+    })
+  );
 
   // --- Restock / Barang Masuk Endpoints ---
   router.get('/restocks', (req, res) => {

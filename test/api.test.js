@@ -583,4 +583,81 @@ describe('Master SKU API & Storage', () => {
     assert.equal(tplDv.type, 'list');
     assert.deepEqual(tplDv.formulae, ['"tunggal,induk,varian"']);
   });
+
+  it('18. supports min_stock alerts, stock_filter, inline PATCH quick update, stock opname, and operational KPIs', async () => {
+    const lowRes = await fetch(`${baseUrl}/api/skus`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sku: 'KPI-LOW',
+        product_name: 'Produk Stok Menipis',
+        stock_qty: 3,
+        min_stock: 5,
+        sell_price: 10000
+      })
+    });
+    assert.equal(lowRes.status, 201);
+    const lowBody = await lowRes.json();
+    const lowId = lowBody.item.id;
+    assert.equal(lowBody.item.min_stock, 5);
+
+    const outRes = await fetch(`${baseUrl}/api/skus`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sku: 'KPI-OUT',
+        product_name: 'Produk Stok Habis',
+        stock_qty: 0,
+        min_stock: 5
+      })
+    });
+    assert.equal(outRes.status, 201);
+
+    // Filter low & out
+    const listLow = await (await fetch(`${baseUrl}/api/skus?stock_filter=low`)).json();
+    assert.ok(listLow.items.some((x) => x.sku === 'KPI-LOW'));
+    assert.ok(!listLow.items.some((x) => x.sku === 'KPI-OUT'));
+
+    const listOut = await (await fetch(`${baseUrl}/api/skus?stock_filter=out`)).json();
+    assert.ok(listOut.items.some((x) => x.sku === 'KPI-OUT'));
+
+    // Operational stats
+    const stats = await (await fetch(`${baseUrl}/api/skus/stats`)).json();
+    assert.ok(stats.low_stock_count >= 1);
+    assert.ok(stats.out_of_stock_count >= 1);
+    assert.equal(typeof stats.pending_orders_count, 'number');
+    assert.equal(typeof stats.today_sales_total, 'number');
+
+    // Inline PATCH quick update
+    const quickRes = await fetch(`${baseUrl}/api/skus/${lowId}/quick`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sell_price: 12500, offline_price: 11000, stock_qty: 4 })
+    });
+    assert.equal(quickRes.status, 200);
+    const quickBody = await quickRes.json();
+    assert.equal(quickBody.item.sell_price, 12500);
+    assert.equal(quickBody.item.offline_price, 11000);
+    assert.equal(quickBody.item.stock_qty, 4);
+
+    // Stock Opname POST + GET
+    const opRes = await fetch(`${baseUrl}/api/opnames`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sku_id: lowId,
+        physical_stock: 15,
+        notes: 'Hitung ulang rak A1'
+      })
+    });
+    assert.equal(opRes.status, 201);
+    const opBody = await opRes.json();
+    assert.equal(opBody.item.stock_qty, 15);
+    assert.equal(opBody.opname.system_stock, 4);
+    assert.equal(opBody.opname.physical_stock, 15);
+    assert.equal(opBody.opname.diff_qty, 11);
+
+    const opList = await (await fetch(`${baseUrl}/api/opnames`)).json();
+    assert.ok(opList.items.some((o) => o.sku === 'KPI-LOW' && o.diff_qty === 11));
+  });
 });

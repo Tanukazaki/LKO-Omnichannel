@@ -108,6 +108,7 @@ function mapRow(row) {
     wholesale_price: row.wholesale_price === null || row.wholesale_price === undefined ? null : Number(row.wholesale_price),
     cost_price: row.cost_price === null || row.cost_price === undefined ? null : Number(row.cost_price),
     stock_qty: Number(row.stock_qty || 0),
+    min_stock: Number(row.min_stock ?? 5),
     last_buy_price: row.last_buy_price === null || row.last_buy_price === undefined ? null : Number(row.last_buy_price),
     last_supplier: row.last_supplier || '',
     last_restock_at: row.last_restock_at || '',
@@ -253,6 +254,22 @@ export function initDb(dataDir) {
     );
     CREATE INDEX IF NOT EXISTS idx_shopee_orders_status ON shopee_orders(order_status);
     CREATE INDEX IF NOT EXISTS idx_shopee_orders_create ON shopee_orders(create_time);
+
+    CREATE TABLE IF NOT EXISTS stock_opname_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sku_id INTEGER NOT NULL,
+      sku TEXT NOT NULL,
+      product_name TEXT NOT NULL,
+      system_stock INTEGER NOT NULL,
+      physical_stock INTEGER NOT NULL,
+      diff_qty INTEGER NOT NULL,
+      notes TEXT DEFAULT '',
+      opname_date TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (sku_id) REFERENCES skus(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_opname_date ON stock_opname_logs(opname_date);
+    CREATE INDEX IF NOT EXISTS idx_opname_sku_id ON stock_opname_logs(sku_id);
   `);
 
   // Safe schema migrations for existing SQLite databases
@@ -289,6 +306,9 @@ export function initDb(dataDir) {
   if (!existingCols.has('shopee_synced_at')) {
     db.exec("ALTER TABLE skus ADD COLUMN shopee_synced_at TEXT DEFAULT ''");
   }
+  if (!existingCols.has('min_stock')) {
+    db.exec('ALTER TABLE skus ADD COLUMN min_stock INTEGER NOT NULL DEFAULT 5');
+  }
 
   const jsonPath = path.join(targetDir, 'master-sku.json');
   if (!fs.existsSync(jsonPath)) {
@@ -308,6 +328,7 @@ export function listSkus({
   sku_type = '',
   sync_status = '',
   status = '',
+  stock_filter = '',
   active_only = false,
   sort = 'updated_at',
   order = 'desc'
@@ -354,6 +375,14 @@ export function listSkus({
     conditions.push('is_active = 1');
   } else if (status === 'archived') {
     conditions.push('is_active = 0');
+  }
+
+  if (stock_filter === 'low') {
+    conditions.push('stock_qty > 0 AND stock_qty <= min_stock');
+  } else if (stock_filter === 'out') {
+    conditions.push('stock_qty <= 0');
+  } else if (stock_filter === 'alert') {
+    conditions.push('stock_qty <= min_stock');
   }
 
   const sortCol = SORT_COLUMNS.has(sort) ? sort : 'updated_at';
@@ -459,6 +488,30 @@ export function getStats({ status = '' } = {}) {
   const totalCount = Number(totals?.total || 0);
   const activeCount = Number(totals?.active || 0);
 
+  const stockAlerts = conn.prepare(`
+    SELECT
+      SUM(CASE WHEN is_active = 1 AND stock_qty > 0 AND stock_qty <= min_stock THEN 1 ELSE 0 END) AS low_stock_count,
+      SUM(CASE WHEN is_active = 1 AND stock_qty <= 0 THEN 1 ELSE 0 END) AS out_of_stock_count
+    FROM skus
+  `).get();
+
+  const pendingOrdersRow = conn.prepare(`
+    SELECT COUNT(*) AS cnt
+    FROM shopee_orders
+    WHERE order_status IN ('UNPAID', 'READY_TO_SHIP', 'PROCESSED', 'RETRY_SHIP')
+  `).get();
+
+  const d = new Date();
+  const todayLocalIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const todaySalesRow = conn.prepare(`
+    SELECT
+      COUNT(*) AS cnt,
+      COALESCE(SUM(grand_total), 0) AS total_sales,
+      COALESCE(SUM(estimated_profit), 0) AS total_profit
+    FROM sales_orders
+    WHERE sale_date = ?
+  `).get(todayLocalIso);
+
   return {
     total: totalCount,
     by_type: {
@@ -473,6 +526,12 @@ export function getStats({ status = '' } = {}) {
     },
     active: activeCount,
     archived: totalCount - activeCount,
+    low_stock_count: Number(stockAlerts?.low_stock_count || 0),
+    out_of_stock_count: Number(stockAlerts?.out_of_stock_count || 0),
+    pending_orders_count: Number(pendingOrdersRow?.cnt || 0),
+    today_sales_count: Number(todaySalesRow?.cnt || 0),
+    today_sales_total: Number(todaySalesRow?.total_sales || 0),
+    today_profit_total: Number(todaySalesRow?.total_profit || 0),
     categories,
     prefixes
   };
@@ -597,14 +656,16 @@ export function createSku(payload) {
   const skuType = sanitizeSkuType(payload.sku_type, payload.parent_sku || payload.variant_name ? 'varian' : 'tunggal');
   const syncStatus = sanitizeSyncStatus(payload.sync_status, 'pending');
 
+  const minStock = Math.max(0, parseNullableInt(payload.min_stock) ?? 5);
+
   const stmt = conn.prepare(`
     INSERT INTO skus (
       sku, sku_normalized, parent_sku, sku_type, product_name, variant_name,
-      category, packing_alias, sell_price, offline_price, wholesale_price, cost_price, stock_qty,
+      category, packing_alias, sell_price, offline_price, wholesale_price, cost_price, stock_qty, min_stock,
       last_buy_price, last_supplier, last_restock_at,
       notes, is_active, image_url, shopee_item_id, shopee_model_id, shopee_synced_at,
       notion_page_id, notion_synced_at, sync_status, sync_error, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const result = stmt.run(
@@ -621,6 +682,7 @@ export function createSku(payload) {
     parseNullableInt(payload.wholesale_price),
     parseNullableInt(payload.cost_price),
     Math.max(0, parseNullableInt(payload.stock_qty) ?? 0),
+    minStock,
     parseNullableInt(payload.last_buy_price),
     String(payload.last_supplier ?? '').trim(),
     String(payload.last_restock_at ?? '').trim(),
@@ -704,6 +766,10 @@ export function updateSku(id, payload, { skipResetSync = false } = {}) {
     payload.stock_qty !== undefined
       ? Math.max(0, parseNullableInt(payload.stock_qty) ?? 0)
       : existing.stock_qty;
+  const nextMinStock =
+    payload.min_stock !== undefined
+      ? Math.max(0, parseNullableInt(payload.min_stock) ?? 5)
+      : existing.min_stock;
   const nextLastBuyPrice =
     payload.last_buy_price !== undefined ? parseNullableInt(payload.last_buy_price) : existing.last_buy_price;
   const nextLastSupplier =
@@ -755,6 +821,7 @@ export function updateSku(id, payload, { skipResetSync = false } = {}) {
       wholesale_price = ?,
       cost_price = ?,
       stock_qty = ?,
+      min_stock = ?,
       last_buy_price = ?,
       last_supplier = ?,
       last_restock_at = ?,
@@ -784,6 +851,7 @@ export function updateSku(id, payload, { skipResetSync = false } = {}) {
     nextWholesale,
     nextCost,
     nextStock,
+    nextMinStock,
     nextLastBuyPrice,
     nextLastSupplier,
     nextLastRestockAt,
@@ -1827,4 +1895,149 @@ export function deleteSaleByInvoiceNo(invoiceNo, { restoreStock = true } = {}) {
     .get(cleanNo);
   if (!existing) return null;
   return deleteSaleOrder(existing.id, { restoreStock });
+}
+
+/**
+ * Quickly updates numeric fields (stock_qty, sell_price, offline_price, wholesale_price, cost_price, min_stock)
+ * for inline table editing.
+ */
+export function quickUpdateSku(id, fields = {}) {
+  const conn = getDb();
+  const existing = getSkuById(id);
+  if (!existing) {
+    const err = new Error('Data SKU tidak ditemukan.');
+    err.code = 'NOT_FOUND';
+    err.status = 404;
+    throw err;
+  }
+
+  const updates = [];
+  const params = [];
+
+  if (fields.stock_qty !== undefined) {
+    const num = Number(fields.stock_qty);
+    if (!Number.isFinite(num)) {
+      const err = new Error('Stok harus berupa angka valid.');
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    updates.push('stock_qty = ?');
+    params.push(Math.round(num));
+  }
+
+  if (fields.min_stock !== undefined) {
+    const num = Math.max(0, parseNullableInt(fields.min_stock) ?? 5);
+    updates.push('min_stock = ?');
+    params.push(num);
+  }
+
+  for (const col of ['sell_price', 'offline_price', 'wholesale_price', 'cost_price']) {
+    if (fields[col] !== undefined) {
+      updates.push(`${col} = ?`);
+      params.push(parseNullableInt(fields[col]));
+    }
+  }
+
+  if (updates.length === 0) {
+    return existing;
+  }
+
+  const now = new Date().toISOString();
+  updates.push("sync_status = 'pending'", 'updated_at = ?');
+  params.push(now, existing.id);
+
+  conn.prepare(`UPDATE skus SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+  syncJsonMirror();
+  return getSkuById(existing.id);
+}
+
+/**
+ * Records a physical stock opname adjustment and updates SKU stock_qty.
+ */
+export function recordStockOpname({ sku_id, physical_stock, notes = '', opname_date } = {}) {
+  const conn = getDb();
+  const existing = getSkuById(sku_id);
+  if (!existing) {
+    const err = new Error('Data SKU tidak ditemukan.');
+    err.code = 'NOT_FOUND';
+    err.status = 404;
+    throw err;
+  }
+
+  const phys = Number(physical_stock);
+  if (!Number.isFinite(phys) || Math.round(phys) < 0) {
+    const err = new Error('Stok fisik wajib berupa angka 0 atau lebih.');
+    err.code = 'VALIDATION_ERROR';
+    err.status = 400;
+    throw err;
+  }
+
+  const finalPhys = Math.round(phys);
+  const sysStock = Number(existing.stock_qty || 0);
+  const diffQty = finalPhys - sysStock;
+  const d = new Date();
+  const dateStr =
+    String(opname_date || '').trim() ||
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const now = new Date().toISOString();
+
+  conn.exec('BEGIN');
+  let insertRes;
+  try {
+    insertRes = conn
+      .prepare(
+        `INSERT INTO stock_opname_logs (
+          sku_id, sku, product_name, system_stock, physical_stock, diff_qty, notes, opname_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        existing.id,
+        existing.sku,
+        existing.product_name,
+        sysStock,
+        finalPhys,
+        diffQty,
+        String(notes || '').trim(),
+        dateStr,
+        now
+      );
+
+    conn
+      .prepare("UPDATE skus SET stock_qty = ?, sync_status = 'pending', updated_at = ? WHERE id = ?")
+      .run(finalPhys, now, existing.id);
+
+    conn.exec('COMMIT');
+  } catch (err) {
+    conn.exec('ROLLBACK');
+    throw err;
+  }
+
+  syncJsonMirror();
+  const opname = conn.prepare('SELECT * FROM stock_opname_logs WHERE id = ?').get(insertRes.lastInsertRowid);
+  return {
+    item: getSkuById(existing.id),
+    opname
+  };
+}
+
+/**
+ * Lists recent stock opname logs.
+ */
+export function listStockOpnames({ q = '', limit = 50 } = {}) {
+  const conn = getDb();
+  const lim = Math.min(200, Math.max(1, Number(limit) || 50));
+  if (q && String(q).trim()) {
+    const term = `%${String(q).trim()}%`;
+    return conn
+      .prepare(
+        `SELECT * FROM stock_opname_logs
+         WHERE sku LIKE ? COLLATE NOCASE OR product_name LIKE ? COLLATE NOCASE OR notes LIKE ? COLLATE NOCASE
+         ORDER BY opname_date DESC, id DESC LIMIT ?`
+      )
+      .all(term, term, term, lim);
+  }
+  return conn
+    .prepare('SELECT * FROM stock_opname_logs ORDER BY opname_date DESC, id DESC LIMIT ?')
+    .all(lim);
 }

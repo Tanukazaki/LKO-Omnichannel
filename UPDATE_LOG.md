@@ -208,3 +208,44 @@ Untuk membatalkan perubahan tertentu, cukup sebutkan nomor step-nya (contoh: **"
   - `public/app.js`
   - `UPDATE_LOG.md`
 - **Catatan Undo:** Kembalikan emoji pada label tombol/navigasi serta `<div class="empty-icon">` jika ingin menampilkan ikon kembali.
+
+---
+
+## STEP-24 — Tambah Fitur Operasional 1–4 (Low Stock Alert, Inline Edit, Stock Opname, KPI Harian) (2026-12-15)
+- **Ringkasan Perubahan:**
+  1. **Peringatan Stok Menipis & Batas Stok Aman:** Menambahkan kolom `min_stock` (default `5`) di `skus`, filter `stock_filter` (`low`, `out`, `alert`), serta penanda warna & badge `Menipis` / `Habis` di tabel Master SKU.
+  2. **Edit Cepat Langsung di Tabel (*Inline Edit*):** Menambahkan endpoint `PATCH /api/skus/:id/quick` dan handler klik langsung pada **Stok**, **Harga Online**, dan **Harga Offline** di tabel utama (`Enter` untuk simpan, `Esc` untuk batal).
+  3. **Stock Opname Cepat:** Menambahkan tabel `stock_opname_logs`, endpoint `GET /api/opnames` & `POST /api/opnames`, serta modal **Stock Opname** dengan pencarian SKU, kalkulasi selisih otomatis, dan riwayat opname terbaru.
+  4. **Kartu KPI Operasional Harian:** Mengganti 5 kartu ringkasan atas menjadi KPI operasional yang dapat diklik (`Total SKU Aktif`, `Stok Menipis`, `Stok Habis`, `Pesanan Perlu Diproses`, dan `Penjualan Hari Ini`).
+- **File yang Diubah:**
+  - `src/db.js`
+  - `src/routes.js`
+  - `public/index.html`
+  - `public/styles.css`
+  - `public/app.js`
+  - `test/api.test.js` (menambah tes #18)
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Gunakan `git revert HEAD` atau `git checkout` ke commit `27b5610` untuk mengembalikan ke versi sebelum fitur 1–4.
+
+---
+
+## STEP-25 — Perbaiki Class Panel Modal Stock Opname (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Mengubah `<div class="modal-card modal-lg">` menjadi `<div class="modal-panel" style="max-width: 760px;">` pada `#modal-opname` di `public/index.html` agar modal Stock Opname memiliki background solid, border, dan scroll yang benar.
+- **File yang Diubah:**
+  - `public/index.html`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan `.modal-panel` ke `.modal-card` jika diperlukan.
+
+---
+
+## STEP-26 — Rangkum Tombol Import & Export Menjadi 1 Dropdown (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Menggabungkan tombol `Import Excel/CSV`, `Export Excel (.xlsx)`, `Export CSV`, `Export JSON`, dan `Download Template Excel` di topbar menjadi 1 dropdown **`Import / Export ▾`** (`public/index.html`, `public/styles.css`, `public/app.js`).
+  - Seluruh ID elemen (`#btn-open-import`, `#btn-export-xlsx`, `#btn-export-csv`) tetap dipertahankan sehingga link export sesuai filter aktif tetap berjalan normal.
+- **File yang Diubah:**
+  - `public/index.html`
+  - `public/styles.css`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan `.export-group` + `#btn-open-import` di `public/index.html` dan hapus listener dropdown di `public/app.js`.

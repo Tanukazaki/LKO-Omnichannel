@@ -34,12 +34,21 @@
           <span class="dot"></span>
           <span id="notion-status-text">Notion: Belum Terhubung</span>
         </button>
-        <div class="export-group">
-          <a href="/api/export/json?download=1" class="btn btn-ghost" title="Download data/master-sku.json">Export JSON</a>
-          <a id="btn-export-xlsx" href="/api/export/xlsx" class="btn btn-ghost" title="Download Excel (.xlsx) rapi per kolom">Export Excel (.xlsx)</a>
-          <a id="btn-export-csv" href="/api/export/csv" class="btn btn-ghost" title="Download CSV">Export CSV</a>
+        <div class="menu-dropdown" id="import-export-dropdown">
+          <button id="btn-import-export-toggle" class="btn btn-secondary" type="button" aria-haspopup="true" aria-expanded="false">
+            Import / Export ▾
+          </button>
+          <div id="import-export-menu" class="menu-dropdown-panel hidden" role="menu">
+            <button id="btn-open-import" class="menu-dropdown-item" type="button" role="menuitem">Import Excel / CSV</button>
+            <div class="menu-dropdown-divider"></div>
+            <a id="btn-export-xlsx" href="/api/export/xlsx" class="menu-dropdown-item" role="menuitem">Export Excel (.xlsx)</a>
+            <a id="btn-export-csv" href="/api/export/csv" class="menu-dropdown-item" role="menuitem">Export CSV</a>
+            <a href="/api/export/json?download=1" class="menu-dropdown-item" role="menuitem">Export JSON</a>
+            <div class="menu-dropdown-divider"></div>
+            <a href="/api/export/template-xlsx" class="menu-dropdown-item" role="menuitem">Download Template Excel</a>
+          </div>
         </div>
-        <button id="btn-open-import" class="btn btn-secondary" type="button">Import Excel/CSV</button>
+        <button id="btn-open-opname" class="btn btn-secondary" type="button">Stock Opname</button>
         <button id="btn-open-restock" class="btn btn-secondary" type="button">+ Barang Masuk</button>
         <button id="btn-open-add" class="btn btn-primary" type="button">+ Tambah SKU</button>
       </div>
@@ -47,27 +56,28 @@
   </header>
 
   <main class="container">
-    <!-- Stats Cards -->
-    <section class="stats-grid" aria-label="Ringkasan Data SKU">
-      <div class="stat-card">
-        <span class="stat-label">Total SKU</span>
+    <!-- Stats Cards (KPI Operasional) -->
+    <section class="stats-grid" aria-label="Ringkasan Operasional">
+      <div class="stat-card stat-clickable" data-kpi-action="all-skus" title="Tampilkan semua SKU aktif">
+        <span class="stat-label">Total SKU Aktif</span>
         <strong class="stat-value" id="stat-total">0</strong>
       </div>
-      <div class="stat-card">
-        <span class="stat-label">SKU Induk</span>
-        <strong class="stat-value" id="stat-induk">0</strong>
+      <div class="stat-card stat-clickable" data-kpi-action="low-stock" title="Filter SKU dengan stok menipis">
+        <span class="stat-label">Stok Menipis</span>
+        <strong class="stat-value stat-warn" id="stat-low-stock">0</strong>
       </div>
-      <div class="stat-card">
-        <span class="stat-label">SKU Varian</span>
-        <strong class="stat-value" id="stat-varian">0</strong>
+      <div class="stat-card stat-clickable" data-kpi-action="out-stock" title="Filter SKU dengan stok habis">
+        <span class="stat-label">Stok Habis</span>
+        <strong class="stat-value stat-danger" id="stat-out-stock">0</strong>
       </div>
-      <div class="stat-card">
-        <span class="stat-label">Kategori</span>
-        <strong class="stat-value" id="stat-categories">0</strong>
+      <div class="stat-card stat-clickable" data-kpi-action="orders" title="Buka daftar pesanan Shopee">
+        <span class="stat-label">Pesanan Perlu Diproses</span>
+        <strong class="stat-value" id="stat-pending-orders">0</strong>
       </div>
-      <div class="stat-card">
-        <span class="stat-label">Belum Sync Notion</span>
-        <strong class="stat-value stat-warn" id="stat-pending">0</strong>
+      <div class="stat-card stat-clickable" data-kpi-action="sales" title="Buka laporan penjualan">
+        <span class="stat-label">Penjualan Hari Ini</span>
+        <strong class="stat-value" id="stat-today-sales">Rp 0</strong>
+        <span class="stat-sub" id="stat-today-meta">0 transaksi</span>
       </div>
     </section>
 
@@ -96,6 +106,12 @@
           <option value="active" selected>Produk Aktif</option>
           <option value="archived">Arsip (Nonaktif)</option>
           <option value="all">Semua (Aktif &amp; Arsip)</option>
+        </select>
+        <select id="filter-stock" aria-label="Filter Kondisi Stok">
+          <option value="">Semua Stok</option>
+          <option value="low">Stok Menipis</option>
+          <option value="out">Stok Habis (0)</option>
+          <option value="alert">Perlu Restok (Menipis &amp; Habis)</option>
         </select>
         <select id="filter-prefix" aria-label="Filter Awalan SKU">
           <option value="">Semua Awalan SKU</option>
@@ -453,6 +469,10 @@
             <label for="field-stock-qty">Stok Gudang (pcs)</label>
             <input id="field-stock-qty" type="number" min="0" step="1" placeholder="0" />
           </div>
+          <div class="form-group flex-1">
+            <label for="field-min-stock">Batas Stok Aman (Min)</label>
+            <input id="field-min-stock" type="number" min="0" step="1" placeholder="5" value="5" />
+          </div>
         </div>
 
         <div id="sku-cost-summary" class="calc-preview-box hidden"></div>
@@ -767,6 +787,74 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close="modal-restock">Batal</button>
           <button type="submit" class="btn btn-primary">Simpan Barang Masuk</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Stock Opname Cepat -->
+  <div id="modal-opname" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-opname-title">
+    <div class="modal-backdrop" data-close="modal-opname"></div>
+    <div class="modal-panel" style="max-width: 760px;">
+      <div class="modal-header">
+        <h3 id="modal-opname-title">Stock Opname Cepat</h3>
+        <button class="modal-close" type="button" data-close="modal-opname" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="form-opname" class="modal-body">
+        <div class="form-group">
+          <label for="opname-sku-search">Cari &amp; Pilih SKU <span class="req">*</span></label>
+          <input id="opname-sku-search" type="search" placeholder="Ketik SKU atau nama produk untuk menyaring..." autocomplete="off" style="margin-bottom:8px;" />
+          <select id="opname-sku-id" required></select>
+        </div>
+
+        <div class="opname-summary-grid">
+          <div class="opname-box">
+            <span class="stat-label">Stok Sistem</span>
+            <strong id="opname-system-stock">0</strong>
+          </div>
+          <div class="opname-box">
+            <label for="opname-physical-stock" class="stat-label">Stok Fisik Gudang <span class="req">*</span></label>
+            <input id="opname-physical-stock" type="number" min="0" step="1" required placeholder="0" />
+          </div>
+          <div class="opname-box">
+            <span class="stat-label">Selisih</span>
+            <strong id="opname-diff-preview">0</strong>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label for="opname-date">Tanggal Opname</label>
+            <input id="opname-date" type="date" required />
+          </div>
+          <div class="form-group flex-2">
+            <label for="opname-notes">Catatan Penyesuaian</label>
+            <input id="opname-notes" type="text" placeholder="Contoh: Hitung ulang rak gudang / barang rusak" />
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-opname">Tutup</button>
+          <button type="submit" class="btn btn-primary">Simpan Penyesuaian Stok</button>
+        </div>
+
+        <hr class="divider" />
+        <h4 style="margin: 0 0 8px 0;">Riwayat Stock Opname Terbaru</h4>
+        <div class="preview-table-wrap" style="max-height: 200px;">
+          <table class="sku-table compact">
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>SKU</th>
+                <th>Nama Produk</th>
+                <th class="num">Sistem</th>
+                <th class="num">Fisik</th>
+                <th class="num">Selisih</th>
+                <th>Catatan</th>
+              </tr>
+            </thead>
+            <tbody id="opname-history-tbody"></tbody>
+          </table>
         </div>
       </form>
     </div>

@@ -108,6 +108,7 @@ function hasActiveFilters() {
       $('filter-category').value ||
       $('filter-type').value ||
       $('filter-sync').value ||
+      $('filter-stock').value ||
       $('filter-status').value !== 'active'
   );
 }
@@ -116,6 +117,7 @@ function hasActiveFilters() {
 async function loadDashboard() {
   const q = $('search-input').value.trim();
   const status = $('filter-status').value || 'active';
+  const stockFilter = $('filter-stock').value;
   const prefix = $('filter-prefix').value;
   const category = $('filter-category').value;
   const skuType = $('filter-type').value;
@@ -126,6 +128,7 @@ async function loadDashboard() {
   const params = new URLSearchParams();
   if (q) params.set('q', q);
   if (status) params.set('status', status);
+  if (stockFilter) params.set('stock_filter', stockFilter);
   if (prefix) params.set('prefix', prefix);
   if (category) params.set('category', category);
   if (skuType) params.set('sku_type', skuType);
@@ -154,11 +157,12 @@ async function loadDashboard() {
 }
 
 function renderStats(stats) {
-  $('stat-total').textContent = stats.total;
-  $('stat-induk').textContent = stats.by_type?.induk || 0;
-  $('stat-varian').textContent = stats.by_type?.varian || 0;
-  $('stat-categories').textContent = (stats.categories || []).length;
-  $('stat-pending').textContent = stats.by_sync?.pending || 0;
+  $('stat-total').textContent = Number(stats.active ?? stats.total ?? 0).toLocaleString('id-ID');
+  $('stat-low-stock').textContent = Number(stats.low_stock_count || 0).toLocaleString('id-ID');
+  $('stat-out-stock').textContent = Number(stats.out_of_stock_count || 0).toLocaleString('id-ID');
+  $('stat-pending-orders').textContent = Number(stats.pending_orders_count || 0).toLocaleString('id-ID');
+  $('stat-today-sales').textContent = formatRupiah(stats.today_sales_total || 0);
+  $('stat-today-meta').textContent = `${Number(stats.today_sales_count || 0)} transaksi`;
 }
 
 function renderPrefixOptions(prefixes, currentSelected) {
@@ -251,14 +255,21 @@ function renderRowHtml(item, isChild = false) {
   const hasSell = item.sell_price !== null && item.sell_price !== undefined;
   const hasOffline = item.offline_price !== null && item.offline_price !== undefined;
   const hasWholesale = item.wholesale_price !== null && item.wholesale_price !== undefined;
-  const priceStackHtml =
-    hasSell || hasOffline || hasWholesale
-      ? `<div class="cost-stack">
-          ${hasSell ? `<span class="cost-main">Online: ${formatRupiah(item.sell_price)}</span>` : ''}
-          ${hasOffline ? `<span class="cost-sub">Offline: <strong>${formatRupiah(item.offline_price)}</strong></span>` : ''}
-          ${hasWholesale ? `<span class="cost-sub">Grosir: ${formatRupiah(item.wholesale_price)}</span>` : ''}
-        </div>`
-      : '<span style="color:var(--muted)">—</span>';
+  const priceStackHtml = `<div class="cost-stack">
+    <span class="cost-main inline-editable" data-inline-field="sell_price" data-id="${item.id}" data-val="${item.sell_price ?? ''}" title="Klik untuk ubah cepat Harga Online">Online: ${hasSell ? formatRupiah(item.sell_price) : '—'}</span>
+    <span class="cost-sub inline-editable" data-inline-field="offline_price" data-id="${item.id}" data-val="${item.offline_price ?? ''}" title="Klik untuk ubah cepat Harga Offline">Offline: <strong>${hasOffline ? formatRupiah(item.offline_price) : '—'}</strong></span>
+    ${hasWholesale ? `<span class="cost-sub">Grosir: ${formatRupiah(item.wholesale_price)}</span>` : ''}
+  </div>`;
+
+  const stockNum = Number(item.stock_qty || 0);
+  const minStock = Number(item.min_stock ?? 5);
+  const stockClass = stockNum <= 0 ? 'stock-out' : stockNum <= minStock ? 'stock-low' : '';
+  const stockBadgeHtml =
+    stockNum <= 0
+      ? '<span class="stock-badge stock-badge-out">Habis</span>'
+      : stockNum <= minStock
+        ? '<span class="stock-badge stock-badge-low">Menipis</span>'
+        : '';
 
   const costLastHtml =
     item.last_buy_price !== null && item.last_buy_price !== undefined
@@ -304,7 +315,9 @@ function renderRowHtml(item, isChild = false) {
           </div>
         </div>
       </td>
-      <td class="num"><strong class="${Number(item.stock_qty || 0) < 0 ? 'stock-negative' : ''}">${Number(item.stock_qty || 0).toLocaleString('id-ID')}</strong></td>
+      <td class="num">
+        <strong class="inline-editable ${stockClass}" data-inline-field="stock_qty" data-id="${item.id}" data-val="${stockNum}" title="Klik untuk ubah cepat stok">${stockNum.toLocaleString('id-ID')}</strong>${stockBadgeHtml}
+      </td>
       <td class="num">${priceStackHtml}</td>
       <td class="num">
         <div class="cost-stack">
@@ -413,6 +426,7 @@ function openAddSkuModal() {
   $('sku-id').value = '';
   $('form-sku').reset();
   $('field-stock-qty').value = '0';
+  $('field-min-stock').value = '5';
   $('sku-cost-summary').classList.add('hidden');
   $('field-active').checked = true;
   $('wrap-save-another').classList.remove('hidden');
@@ -440,6 +454,7 @@ function openEditSkuModal(id) {
   $('field-wholesale-price').value = item.wholesale_price ?? '';
   $('field-cost-price').value = item.cost_price ?? '';
   $('field-stock-qty').value = item.stock_qty ?? 0;
+  $('field-min-stock').value = item.min_stock ?? 5;
   $('field-notes').value = item.notes || '';
   $('field-active').checked = Boolean(item.is_active);
   $('wrap-save-another').classList.add('hidden');
@@ -537,6 +552,7 @@ async function handleSaveSku(e) {
     wholesale_price: $('field-wholesale-price').value === '' ? null : Number($('field-wholesale-price').value),
     cost_price: $('field-cost-price').value === '' ? null : Number($('field-cost-price').value),
     stock_qty: $('field-stock-qty').value === '' ? 0 : Number($('field-stock-qty').value),
+    min_stock: $('field-min-stock').value === '' ? 5 : Number($('field-min-stock').value),
     notes: $('field-notes').value.trim(),
     is_active: $('field-active').checked
   };
@@ -684,7 +700,9 @@ async function loadOfflineCatalog() {
           <div class="product-title" data-full-text="${escapeHtml(item.product_name)}">${escapeHtml(item.product_name)}</div>
           ${item.variant_name ? `<div class="variant-sub" data-full-text="${escapeHtml(item.variant_name)}">${escapeHtml(item.variant_name)}</div>` : ''}
         </td>
-        <td class="num"><strong class="${Number(item.stock_qty || 0) < 0 ? 'stock-negative' : ''}">${Number(item.stock_qty || 0).toLocaleString('id-ID')}</strong></td>
+        <td class="num">
+        <strong class="inline-editable ${stockClass}" data-inline-field="stock_qty" data-id="${item.id}" data-val="${stockNum}" title="Klik untuk ubah cepat stok">${stockNum.toLocaleString('id-ID')}</strong>${stockBadgeHtml}
+      </td>
         <td class="num"><strong>${formatRupiah(item.offline_price)}</strong></td>
         <td class="num">${formatRupiah(item.wholesale_price)}</td>
       </tr>
@@ -1433,6 +1451,7 @@ function initEvents() {
   $('btn-reset-filter').addEventListener('click', () => {
     $('search-input').value = '';
     $('filter-status').value = 'active';
+    $('filter-stock').value = '';
     $('filter-prefix').value = '';
     $('filter-category').value = '';
     $('filter-type').value = '';
@@ -1492,10 +1511,34 @@ function initEvents() {
   $('btn-open-add').addEventListener('click', openAddSkuModal);
   $('btn-empty-add').addEventListener('click', openAddSkuModal);
   $('btn-open-restock').addEventListener('click', () => openRestockModal());
+  $('btn-open-opname').addEventListener('click', () => openOpnameModal());
   $('btn-tab-open-restock').addEventListener('click', () => openRestockModal());
   $('btn-empty-restock').addEventListener('click', () => openRestockModal());
   $('btn-open-import').addEventListener('click', openImportModal);
   $('btn-empty-import').addEventListener('click', openImportModal);
+
+  // Import / Export Dropdown
+  const ieDropdown = $('import-export-dropdown');
+  const ieToggle = $('btn-import-export-toggle');
+  const ieMenu = $('import-export-menu');
+  const closeIeMenu = () => {
+    ieMenu.classList.add('hidden');
+    ieToggle.setAttribute('aria-expanded', 'false');
+  };
+  ieToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = ieMenu.classList.toggle('hidden');
+    ieToggle.setAttribute('aria-expanded', String(!isHidden));
+  });
+  ieMenu.querySelectorAll('.menu-dropdown-item').forEach((item) => {
+    item.addEventListener('click', closeIeMenu);
+  });
+  document.addEventListener('click', (e) => {
+    if (!ieDropdown.contains(e.target)) closeIeMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeIeMenu();
+  });
   $('btn-notion-status').addEventListener('click', () => {
     $('notion-result-box').classList.add('hidden');
     loadNotionConfig();
@@ -1593,8 +1636,49 @@ function initEvents() {
     const delBtn = e.target.closest('[data-delete]');
     if (delBtn) {
       handleDeleteSku(delBtn.dataset.delete, delBtn.dataset.sku);
+      return;
+    }
+    const inlineEl = e.target.closest('.inline-editable[data-inline-field]');
+    if (inlineEl) {
+      startInlineEdit(inlineEl);
     }
   });
+
+  // KPI Card Click Actions
+  document.querySelectorAll('[data-kpi-action]').forEach((card) => {
+    card.addEventListener('click', () => {
+      const action = card.dataset.kpiAction;
+      if (action === 'all-skus') {
+        switchTab('skus');
+        $('filter-stock').value = '';
+        loadDashboard();
+      } else if (action === 'low-stock') {
+        switchTab('skus');
+        $('filter-stock').value = 'low';
+        loadDashboard();
+      } else if (action === 'out-stock') {
+        switchTab('skus');
+        $('filter-stock').value = 'out';
+        loadDashboard();
+      } else if (action === 'orders') {
+        switchTab('orders');
+      } else if (action === 'sales') {
+        switchTab('sales');
+      }
+    });
+  });
+
+  // Filter Stock
+  $('filter-stock').addEventListener('change', loadDashboard);
+
+  // Stock Opname Events
+  $('opname-sku-search').addEventListener('input', (e) => {
+    populateOpnameSkuSelect(e.target.value);
+    updateOpnamePreview();
+  });
+  $('opname-sku-id').addEventListener('change', updateOpnamePreview);
+  $('opname-physical-stock').addEventListener('input', updateOpnamePreview);
+  $('form-opname').addEventListener('submit', handleSaveOpname);
 
   // Restock & Offline Tab Actions
   $('restock-sku-search').addEventListener('input', (e) => {
@@ -1810,6 +1894,198 @@ async function loadSales() {
         `;
       })
       .join('');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// --- Inline Quick Edit (Stok, Harga Online, Harga Offline) ---
+function startInlineEdit(el) {
+  if (el.querySelector('input')) return;
+  const id = Number(el.dataset.id);
+  const field = el.dataset.inlineField;
+  const oldVal = el.dataset.val ?? '';
+  if (!id || !field) return;
+
+  const originalHtml = el.innerHTML;
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.className = 'inline-edit-input';
+  input.step = '1';
+  if (field !== 'stock_qty') input.min = '0';
+  input.value = oldVal;
+
+  el.innerHTML = '';
+  el.appendChild(input);
+  input.focus();
+  input.select();
+
+  let done = false;
+  const cancel = () => {
+    if (done) return;
+    done = true;
+    el.innerHTML = originalHtml;
+  };
+
+  const commit = async () => {
+    if (done) return;
+    const raw = input.value.trim();
+    if (raw === String(oldVal)) {
+      cancel();
+      return;
+    }
+    if (field === 'stock_qty' && raw === '') {
+      cancel();
+      return;
+    }
+    done = true;
+    const nextVal = raw === '' ? null : Number(raw);
+    if (nextVal !== null && !Number.isFinite(nextVal)) {
+      el.innerHTML = originalHtml;
+      showToast('Nilai harus berupa angka valid', 'error');
+      return;
+    }
+
+    try {
+      const res = await api(`/api/skus/${id}/quick`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [field]: nextVal })
+      });
+      const labelMap = { stock_qty: 'Stok', sell_price: 'Harga Online', offline_price: 'Harga Offline' };
+      const label = labelMap[field] || field;
+      if (res.shopee_stock_sync?.ok) {
+        showToast(`${label} diperbarui & stok Shopee ikut sinkron`, 'success');
+      } else {
+        showToast(`${label} berhasil diperbarui`, 'success');
+      }
+      await loadDashboard();
+    } catch (err) {
+      el.innerHTML = originalHtml;
+      showToast(err.message, 'error');
+    }
+  };
+
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      commit();
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      cancel();
+    }
+  });
+  input.addEventListener('blur', commit);
+}
+
+// --- Stock Opname Cepat ---
+async function openOpnameModal(preselectId = null) {
+  if (state.items.length === 0) {
+    await loadDashboard();
+  }
+  $('opname-sku-search').value = '';
+  populateOpnameSkuSelect('', preselectId);
+  const d = new Date();
+  $('opname-date').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  $('opname-notes').value = '';
+  updateOpnamePreview(true);
+  openModal('modal-opname');
+  await loadOpnameHistory();
+}
+
+function populateOpnameSkuSelect(filterText = '', preselectId = null) {
+  const select = $('opname-sku-id');
+  const q = String(filterText || '').trim().toLowerCase();
+  const list = state.items.filter(
+    (s) =>
+      s.is_active &&
+      (!q || s.sku.toLowerCase().includes(q) || s.product_name.toLowerCase().includes(q))
+  );
+  if (list.length === 0) {
+    select.innerHTML = '<option value="">Tidak ada SKU aktif yang cocok</option>';
+    return;
+  }
+  select.innerHTML = list
+    .slice(0, 120)
+    .map((s) => {
+      const sel = preselectId && Number(preselectId) === s.id ? 'selected' : '';
+      return `<option value="${s.id}" ${sel}>${escapeHtml(s.sku)} — ${escapeHtml(s.product_name)} (Sistem: ${s.stock_qty || 0})</option>`;
+    })
+    .join('');
+}
+
+function updateOpnamePreview(syncPhysical = false) {
+  const id = Number($('opname-sku-id').value);
+  const item = state.items.find((x) => x.id === id);
+  const sysStock = item ? Number(item.stock_qty || 0) : 0;
+  $('opname-system-stock').textContent = sysStock.toLocaleString('id-ID');
+
+  if (syncPhysical || $('opname-physical-stock').value === '') {
+    $('opname-physical-stock').value = String(sysStock);
+  }
+
+  const phys = Number($('opname-physical-stock').value || 0);
+  const diff = phys - sysStock;
+  const diffEl = $('opname-diff-preview');
+  diffEl.textContent = diff > 0 ? `+${diff.toLocaleString('id-ID')}` : diff.toLocaleString('id-ID');
+  diffEl.className = diff > 0 ? 'diff-pos' : diff < 0 ? 'diff-neg' : '';
+}
+
+async function loadOpnameHistory() {
+  const tbody = $('opname-history-tbody');
+  try {
+    const res = await api('/api/opnames?limit=15');
+    const items = res.items || [];
+    if (items.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:16px;">Belum ada riwayat stock opname.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = items
+      .map((o) => {
+        const diffText = o.diff_qty > 0 ? `+${o.diff_qty}` : String(o.diff_qty);
+        const diffCls = o.diff_qty > 0 ? 'diff-pos' : o.diff_qty < 0 ? 'diff-neg' : '';
+        return `
+          <tr>
+            <td>${escapeHtml(o.opname_date)}</td>
+            <td><code>${escapeHtml(o.sku)}</code></td>
+            <td class="truncate-cell" data-full-text="${escapeHtml(o.product_name)}">${escapeHtml(o.product_name)}</td>
+            <td class="num">${Number(o.system_stock).toLocaleString('id-ID')}</td>
+            <td class="num"><strong>${Number(o.physical_stock).toLocaleString('id-ID')}</strong></td>
+            <td class="num"><strong class="${diffCls}">${escapeHtml(diffText)}</strong></td>
+            <td>${o.notes ? escapeHtml(o.notes) : '<span style="color:var(--muted)">—</span>'}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="7" style="color:var(--danger);padding:12px;">${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function handleSaveOpname(e) {
+  e.preventDefault();
+  const skuId = Number($('opname-sku-id').value);
+  const physicalStock = Number($('opname-physical-stock').value);
+  if (!skuId) {
+    showToast('Pilih SKU terlebih dahulu', 'error');
+    return;
+  }
+  try {
+    await api('/api/opnames', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sku_id: skuId,
+        physical_stock: physicalStock,
+        opname_date: $('opname-date').value,
+        notes: $('opname-notes').value.trim()
+      })
+    });
+    showToast('Stock opname berhasil disimpan', 'success');
+    await Promise.all([loadDashboard(), loadOpnameHistory()]);
+    populateOpnameSkuSelect($('opname-sku-search').value, skuId);
+    updateOpnamePreview(true);
+    $('opname-notes').value = '';
   } catch (err) {
     showToast(err.message, 'error');
   }
