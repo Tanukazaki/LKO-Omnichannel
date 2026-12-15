@@ -25,7 +25,7 @@
       </div>
 
       <div class="topbar-actions">
-        <button id="btn-theme-toggle" class="btn btn-ghost" type="button" title="Ganti Mode Gelap / Terang" aria-label="Ganti tema">🌙 Gelap</button>
+        <button id="btn-theme-toggle" class="btn btn-ghost" type="button" title="Ganti Mode Gelap / Terang" aria-label="Ganti tema">Gelap</button>
         <button id="btn-shopee-status" class="status-pill status-disconnected" type="button" title="Pengaturan &amp; Sinkronisasi Shopee">
           <span class="dot"></span>
           <span id="shopee-status-text">Shopee: Belum Terhubung</span>
@@ -73,11 +73,11 @@
 
     <!-- Navigation Tabs -->
     <nav class="nav-tabs" aria-label="Menu Utama">
-      <button id="nav-tab-skus" class="nav-tab active" data-tab="skus" type="button">📦 Master SKU</button>
-      <button id="nav-tab-restocks" class="nav-tab" data-tab="restocks" type="button">🚚 Barang Masuk / Restok</button>
-      <button id="nav-tab-offline" class="nav-tab" data-tab="offline" type="button">🏪 Daftar Harga Offline</button>
-      <button id="nav-tab-orders" class="nav-tab" data-tab="orders" type="button">🛒 Pesanan Shopee</button>
-      <button id="nav-tab-sales" class="nav-tab" data-tab="sales" type="button">🧾 Laporan Penjualan</button>
+      <button id="nav-tab-skus" class="nav-tab active" data-tab="skus" type="button">Master SKU</button>
+      <button id="nav-tab-restocks" class="nav-tab" data-tab="restocks" type="button">Barang Masuk / Restok</button>
+      <button id="nav-tab-offline" class="nav-tab" data-tab="offline" type="button">Daftar Harga Offline</button>
+      <button id="nav-tab-orders" class="nav-tab" data-tab="orders" type="button">Pesanan Shopee</button>
+      <button id="nav-tab-sales" class="nav-tab" data-tab="sales" type="button">Laporan Penjualan</button>
     </nav>
 
     <div id="tab-skus">
@@ -87,7 +87,7 @@
         <input
           id="search-input"
           type="search"
-          placeholder="Cari SKU, Nama Produk, Varian, atau Alias Packing... (tekan /)"
+          placeholder="Cari SKU, Nama Produk, atau Varian... (tekan /)"
           autocomplete="off"
         />
       </div>
@@ -126,7 +126,7 @@
           <option value="offline_price:desc">Harga Offline: Tertinggi</option>
           <option value="offline_price:asc">Harga Offline: Terendah</option>
         </select>
-        <button id="btn-toggle-group" class="btn btn-secondary btn-sm" type="button" title="Kelompokkan SKU Induk &amp; Varian">🗂️ Mode Grup: OFF</button>
+        <button id="btn-toggle-group" class="btn btn-secondary btn-sm" type="button" title="Kelompokkan SKU Induk &amp; Varian">Mode Grup: OFF</button>
         <button id="btn-reset-filter" class="btn btn-ghost btn-sm" type="button">Reset</button>
       </div>
     </section>
@@ -134,7 +134,6 @@
     <!-- Table / Empty State -->
     <section class="card table-card">
       <div id="empty-state" class="empty-state hidden">
-        <div class="empty-icon">📦</div>
         <h2>Database Master SKU Masih Kosong</h2>
         <p>Mulai dengan menambahkan SKU pertama secara manual atau import langsung dari file Excel/CSV export Shopee.</p>
         <div class="empty-actions">
@@ -147,8 +146,8 @@
       <div id="bulk-action-bar" class="bulk-bar hidden">
         <span id="bulk-selected-count">0 SKU dipilih</span>
         <div class="bulk-bar-actions">
-          <button id="btn-bulk-archive" class="btn btn-secondary btn-sm" type="button">🗄️ Arsipkan Massal</button>
-          <button id="btn-bulk-restore" class="btn btn-secondary btn-sm" type="button">♻️ Aktifkan Kembali</button>
+          <button id="btn-bulk-archive" class="btn btn-secondary btn-sm" type="button">Arsipkan Massal</button>
+          <button id="btn-bulk-restore" class="btn btn-secondary btn-sm" type="button">Aktifkan Kembali</button>
           <button id="btn-bulk-clear" class="btn btn-ghost btn-sm" type="button">Batal Pilih</button>
         </div>
       </div>
@@ -161,8 +160,6 @@
               <th>Nomor SKU</th>
               <th>Tipe / Induk</th>
               <th>Nama Produk &amp; Varian</th>
-              <th>Kategori</th>
-              <th>Alias Packing</th>
               <th class="num">Stok</th>
               <th class="num">Harga Jual (On / Off)</th>
               <th class="num">Modal (Avg / Terakhir)</th>
@@ -197,7 +194,6 @@
 
       <div class="card table-card">
         <div id="restock-empty-state" class="empty-state hidden">
-          <div class="empty-icon">🚚</div>
           <h2>Belum Ada Riwayat Barang Masuk</h2>
           <p>Catat kulakan baru untuk menghitung HPP Rata-Rata Tertimbang secara otomatis serta menyimpan harga beli &amp; supplier terakhir.</p>
           <button id="btn-empty-restock" class="btn btn-primary" type="button">+ Catat Barang Masuk Pertama</button>
@@ -246,7 +242,6 @@
               <tr>
                 <th>Nomor SKU</th>
                 <th>Nama Produk &amp; Varian</th>
-                <th>Kategori</th>
                 <th class="num">Stok</th>
                 <th class="num">Harga Offline</th>
                 <th class="num">Harga Grosir</th>
@@ -282,16 +277,15 @@
             <option value="7">7 Hari Terakhir</option>
             <option value="14" selected>14 Hari Terakhir</option>
           </select>
-          <button id="btn-sync-orders" class="btn btn-primary btn-sm" type="button">🔄 Tarik Pesanan Shopee</button>
+          <button id="btn-sync-orders" class="btn btn-primary btn-sm" type="button">Tarik Pesanan Shopee</button>
         </div>
       </div>
 
       <div class="card table-card">
         <div id="orders-empty-state" class="empty-state hidden">
-          <div class="empty-icon">🛒</div>
           <h2>Belum Ada Pesanan Shopee Tersinkron</h2>
           <p>Hubungkan toko Shopee Anda di tombol <strong>Shopee</strong> di kanan atas, lalu klik <strong>Tarik Pesanan Shopee</strong>.</p>
-          <button id="btn-empty-sync-orders" class="btn btn-primary" type="button">🔄 Tarik Pesanan Shopee</button>
+          <button id="btn-empty-sync-orders" class="btn btn-primary" type="button">Tarik Pesanan Shopee</button>
         </div>
         <div id="orders-table-wrapper" class="table-wrapper hidden">
           <table class="sku-table">
@@ -531,7 +525,6 @@
                   <th>SKU</th>
                   <th>Nama Produk</th>
                   <th>Varian</th>
-                  <th>Alias Packing</th>
                   <th class="num">Harga Jual</th>
                 </tr>
               </thead>
@@ -629,8 +622,8 @@
           <ol>
             <li>Di <em>open.shopee.com</em>, isi <strong>Redirect URL Domain</strong> dengan: <code>https://example.com</code> (lalu Submit/Create App).</li>
             <li>Salin <strong>Partner ID</strong> &amp; <strong>Partner Key</strong> di bawah ini, pastikan Redirect URL terisi <code>https://example.com</code>, lalu klik <strong>Simpan Konfigurasi</strong>.</li>
-            <li>Klik <strong>🔗 Hubungkan Toko Shopee (OAuth)</strong> → login &amp; klik <strong>Confirm Authorization</strong> di tab baru.</li>
-            <li>Setelah browser pindah ke halaman <code>example.com/?code=...&amp;shop_id=...</code>, <strong>copy seluruh URL dari address bar</strong>, tempel di kotak <em>Tempel Link Callback</em> di bawah, lalu klik <strong>✅ Selesaikan Koneksi</strong>.</li>
+            <li>Klik <strong>Hubungkan Toko Shopee (OAuth)</strong> → login &amp; klik <strong>Confirm Authorization</strong> di tab baru.</li>
+            <li>Setelah browser pindah ke halaman <code>example.com/?code=...&amp;shop_id=...</code>, <strong>copy seluruh URL dari address bar</strong>, tempel di kotak <em>Tempel Link Callback</em> di bawah, lalu klik <strong>Selesaikan Koneksi</strong>.</li>
           </ol>
         </div>
 
@@ -672,7 +665,7 @@
 
           <div class="notion-actions-bar">
             <button type="submit" class="btn btn-primary">Simpan Konfigurasi</button>
-            <button type="button" id="btn-shopee-connect" class="btn btn-secondary">🔗 Hubungkan Toko Shopee (OAuth)</button>
+            <button type="button" id="btn-shopee-connect" class="btn btn-secondary">Hubungkan Toko Shopee (OAuth)</button>
           </div>
         </form>
 
@@ -680,7 +673,7 @@
           <label for="shopee-callback-url">Tempel Link Callback dari Browser (setelah Confirm Authorization)</label>
           <div class="input-with-btn">
             <input id="shopee-callback-url" type="text" placeholder="Tempel URL: https://example.com/?code=...&shop_id=..." autocomplete="off" />
-            <button type="button" id="btn-shopee-finish-oauth" class="btn btn-primary btn-sm">✅ Selesaikan Koneksi</button>
+            <button type="button" id="btn-shopee-finish-oauth" class="btn btn-primary btn-sm">Selesaikan Koneksi</button>
           </div>
         </div>
 
@@ -692,8 +685,8 @@
             <p id="shopee-shop-info" class="muted-text" style="margin-left:0;">Status: Belum terhubung ke toko Shopee.</p>
           </div>
           <div class="sync-buttons">
-            <button type="button" id="btn-shopee-sync-products" class="btn btn-secondary">📦 Sync Produk, Foto &amp; Mapping SKU</button>
-            <button type="button" id="btn-shopee-sync-orders" class="btn btn-primary">🛒 Tarik Pesanan Shopee</button>
+            <button type="button" id="btn-shopee-sync-products" class="btn btn-secondary">Sync Produk, Foto &amp; Mapping SKU</button>
+            <button type="button" id="btn-shopee-sync-orders" class="btn btn-primary">Tarik Pesanan Shopee</button>
           </div>
         </div>
 

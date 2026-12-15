@@ -399,13 +399,33 @@ body {
   color: var(--text);
 }
 
+.product-text-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
 .product-title {
   font-weight: 600;
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .variant-sub {
   font-size: 12px;
   color: var(--muted);
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.truncate-cell {
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .badge {
@@ -1045,7 +1065,7 @@ body {
 /* Product Thumbnail & Image Zoom Preview */
 .product-cell-wrap {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
 }
 
@@ -1092,4 +1112,32 @@ body {
   font-size: 12px;
   line-height: 1.4;
   padding: 2px 0;
+}
+
+/* Floating Hover Tooltip for Truncated Text */
+#floating-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  max-width: 420px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+  background: #0f172a;
+  color: #f8fafc;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+[data-theme="dark"] #floating-tooltip {
+  background: #1e293b;
+  border: 1px solid #334155;
+}
+
+#floating-tooltip.visible {
+  opacity: 1;
 }

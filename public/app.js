@@ -81,7 +81,7 @@ function updateThemeToggleLabel() {
   const btn = $('btn-theme-toggle');
   if (!btn) return;
   const isDark = document.documentElement.dataset.theme === 'dark';
-  btn.textContent = isDark ? '☀️ Terang' : '🌙 Gelap';
+  btn.textContent = isDark ? 'Terang' : 'Gelap';
 }
 
 function toggleTheme() {
@@ -211,7 +211,7 @@ function renderSupplierDropdown(item) {
   const logs = Array.isArray(item.recent_restocks) ? item.recent_restocks : [];
   if (logs.length === 0) {
     return item.last_supplier
-      ? `<div class="supplier-tag" title="Supplier terakhir${item.last_restock_at ? ` (${item.last_restock_at})` : ''}: ${escapeHtml(item.last_supplier)}">🏪 ${escapeHtml(item.last_supplier)}</div>`
+      ? `<div class="supplier-tag" title="Supplier terakhir${item.last_restock_at ? ` (${item.last_restock_at})` : ''}: ${escapeHtml(item.last_supplier)}">${escapeHtml(item.last_supplier)}</div>`
       : '';
   }
 
@@ -233,7 +233,7 @@ function renderSupplierDropdown(item) {
   return `
     <details class="supplier-dropdown">
       <summary class="supplier-dropdown-summary" title="Klik untuk lihat 5 transaksi kulakan terakhir">
-        🏪 ${label} (${logs.length}) ▾
+        ${label} (${logs.length}) ▾
       </summary>
       <div class="supplier-log-list">${rowsHtml}</div>
     </details>
@@ -245,11 +245,8 @@ function renderRowHtml(item, isChild = false) {
     ? `<div class="variant-sub">Induk: ${escapeHtml(item.parent_sku)}</div>`
     : '';
   const variantHtml = item.variant_name
-    ? `<div class="variant-sub">${escapeHtml(item.variant_name)}</div>`
+    ? `<div class="variant-sub" data-full-text="${escapeHtml(item.variant_name)}">${escapeHtml(item.variant_name)}</div>`
     : '';
-  const aliasHtml = item.packing_alias
-    ? `<span class="code-chip">${escapeHtml(item.packing_alias)} <button class="copy-btn" data-copy="${escapeHtml(item.packing_alias)}" data-label="Alias" title="Salin Alias">Salin</button></span>`
-    : '<span style="color:var(--muted)">—</span>';
 
   const hasSell = item.sell_price !== null && item.sell_price !== undefined;
   const hasOffline = item.offline_price !== null && item.offline_price !== undefined;
@@ -301,14 +298,12 @@ function renderRowHtml(item, isChild = false) {
       <td>
         <div class="product-cell-wrap">
           ${thumbHtml}
-          <div>
-            <div class="product-title">${escapeHtml(item.product_name)}</div>
+          <div class="product-text-wrap">
+            <div class="product-title" data-full-text="${escapeHtml(item.product_name)}">${escapeHtml(item.product_name)}</div>
             ${variantHtml}
           </div>
         </div>
       </td>
-      <td>${item.category ? escapeHtml(item.category) : '<span style="color:var(--muted)">—</span>'}</td>
-      <td>${aliasHtml}</td>
       <td class="num"><strong class="${Number(item.stock_qty || 0) < 0 ? 'stock-negative' : ''}">${Number(item.stock_qty || 0).toLocaleString('id-ID')}</strong></td>
       <td class="num">${priceStackHtml}</td>
       <td class="num">
@@ -336,7 +331,7 @@ function renderRowHtml(item, isChild = false) {
 function updateGroupToggleButton() {
   const btn = $('btn-toggle-group');
   if (!btn) return;
-  btn.textContent = state.groupByParent ? '🗂️ Mode Grup: ON' : '🗂️ Mode Grup: OFF';
+  btn.textContent = state.groupByParent ? 'Mode Grup: ON' : 'Mode Grup: OFF';
   btn.classList.toggle('btn-primary', state.groupByParent);
   btn.classList.toggle('btn-secondary', !state.groupByParent);
 }
@@ -358,7 +353,7 @@ function renderTable(items, hasFilter) {
   if (items.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="11" style="text-align:center; padding: 32px; color: var(--muted);">
+        <td colspan="9" style="text-align:center; padding: 32px; color: var(--muted);">
           Tidak ada SKU yang cocok dengan filter pencarian.
         </td>
       </tr>
@@ -391,11 +386,11 @@ function renderTable(items, hasFilter) {
 
     htmlParts.push(`
       <tr class="group-header-row" data-group-toggle="${escapeHtml(groupKey)}">
-        <td colspan="11">
+        <td colspan="9">
           <button type="button" class="group-toggle-btn">
             <span>${arrow}</span>
             <span class="code-chip">${escapeHtml(groupKey)}</span>
-            <span>${escapeHtml(parentRow.product_name)}</span>
+            <span class="truncate-cell" data-full-text="${escapeHtml(parentRow.product_name)}">${escapeHtml(parentRow.product_name)}</span>
             <span class="group-count-badge">${groupItems.length} SKU</span>
           </button>
         </td>
@@ -672,7 +667,7 @@ async function loadOfflineCatalog() {
   if (rows.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="6" style="text-align:center; padding: 32px; color: var(--muted);">
+        <td colspan="5" style="text-align:center; padding: 32px; color: var(--muted);">
           Tidak ada produk aktif yang cocok.
         </td>
       </tr>
@@ -686,10 +681,9 @@ async function loadOfflineCatalog() {
       <tr>
         <td><span class="code-chip">${escapeHtml(item.sku)}</span></td>
         <td>
-          <div class="product-title">${escapeHtml(item.product_name)}</div>
-          ${item.variant_name ? `<div class="variant-sub">${escapeHtml(item.variant_name)}</div>` : ''}
+          <div class="product-title" data-full-text="${escapeHtml(item.product_name)}">${escapeHtml(item.product_name)}</div>
+          ${item.variant_name ? `<div class="variant-sub" data-full-text="${escapeHtml(item.variant_name)}">${escapeHtml(item.variant_name)}</div>` : ''}
         </td>
-        <td>${item.category ? escapeHtml(item.category) : '<span style="color:var(--muted)">—</span>'}</td>
         <td class="num"><strong class="${Number(item.stock_qty || 0) < 0 ? 'stock-negative' : ''}">${Number(item.stock_qty || 0).toLocaleString('id-ID')}</strong></td>
         <td class="num"><strong>${formatRupiah(item.offline_price)}</strong></td>
         <td class="num">${formatRupiah(item.wholesale_price)}</td>
@@ -754,9 +748,9 @@ function renderRestocksTable(rows) {
         <td>${escapeHtml(r.restock_date)}</td>
         <td>
           <div><span class="code-chip">${escapeHtml(r.sku)}</span></div>
-          <div class="variant-sub">${escapeHtml(r.product_name)}</div>
+          <div class="variant-sub" data-full-text="${escapeHtml(r.product_name)}">${escapeHtml(r.product_name)}</div>
         </td>
-        <td>${r.supplier_name ? `🏪 ${escapeHtml(r.supplier_name)}` : '<span style="color:var(--muted)">—</span>'}</td>
+        <td>${r.supplier_name ? escapeHtml(r.supplier_name) : '<span style="color:var(--muted)">—</span>'}</td>
         <td class="num"><strong>+${Number(r.qty_in).toLocaleString('id-ID')}</strong></td>
         <td class="num">${formatRupiah(r.unit_price)}</td>
         <td class="num">${formatRupiah(r.total_cost)}</td>
@@ -1014,9 +1008,8 @@ function renderImportPreview(summary, rows) {
           <td>${r.rowNumber}</td>
           <td><span class="badge ${badgeClass}">${escapeHtml(statusText)}</span></td>
           <td><code>${escapeHtml(r.sku)}</code></td>
-          <td>${escapeHtml(r.product_name)}</td>
-          <td>${escapeHtml(r.variant_name || '—')}</td>
-          <td>${escapeHtml(r.packing_alias || '—')}</td>
+          <td class="truncate-cell" data-full-text="${escapeHtml(r.product_name)}">${escapeHtml(r.product_name)}</td>
+          <td class="truncate-cell" data-full-text="${escapeHtml(r.variant_name || '—')}">${escapeHtml(r.variant_name || '—')}</td>
           <td class="num">${formatRupiah(r.sell_price)}</td>
         </tr>
       `;
@@ -1681,7 +1674,65 @@ function initEvents() {
   $('order-filter-status').addEventListener('change', loadShopeeOrders);
 }
 
+function initFloatingTooltip() {
+  if (document.getElementById('floating-tooltip')) return;
+  const tooltip = document.createElement('div');
+  tooltip.id = 'floating-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  document.body.appendChild(tooltip);
+
+  let activeEl = null;
+
+  const hideTooltip = () => {
+    activeEl = null;
+    tooltip.classList.remove('visible');
+  };
+
+  document.addEventListener('mouseover', (e) => {
+    const target = e.target.closest('[data-full-text]');
+    if (!target || target === activeEl) return;
+    const text = target.dataset.fullText;
+    if (!text || target.scrollWidth <= target.clientWidth) {
+      hideTooltip();
+      return;
+    }
+
+    activeEl = target;
+    tooltip.textContent = text;
+    tooltip.classList.add('visible');
+
+    const rect = target.getBoundingClientRect();
+    const ttRect = tooltip.getBoundingClientRect();
+    const pad = 12;
+
+    let left = rect.left;
+    if (left + ttRect.width > window.innerWidth - pad) {
+      left = window.innerWidth - ttRect.width - pad;
+    }
+    if (left < pad) left = pad;
+
+    let top = rect.top - ttRect.height - 8;
+    if (top < pad) {
+      top = rect.bottom + 8;
+    }
+
+    tooltip.style.left = `${Math.round(left)}px`;
+    tooltip.style.top = `${Math.round(top)}px`;
+  });
+
+  document.addEventListener('mouseout', (e) => {
+    if (!activeEl) return;
+    const related = e.relatedTarget?.closest?.('[data-full-text]');
+    if (related !== activeEl) {
+      hideTooltip();
+    }
+  });
+
+  document.addEventListener('scroll', hideTooltip, true);
+}
+
 initEvents();
+initFloatingTooltip();
 updateThemeToggleLabel();
 updateGroupToggleButton();
 loadDashboard();

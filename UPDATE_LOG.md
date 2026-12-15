@@ -158,3 +158,53 @@ Untuk membatalkan perubahan tertentu, cukup sebutkan nomor step-nya (contoh: **"
   - `.gitignore` (menambahkan `laporan-kulakan/`)
   - `UPDATE_LOG.md`
 - **Catatan Undo:** Hapus folder `.git` jika ingin melepas koneksi Git lokal, atau `git remote remove origin` untuk melepas remote.
+
+---
+
+## STEP-20 — Ringkas Nama Produk & Varian 1 Baris (`...`) + Hover Tooltip (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Merapikan tampilan **Nama Produk** (`.product-title`) dan **Varian** (`.variant-sub`, `.truncate-cell`) menjadi **1 baris ringkas** dengan tanda `...` (*text truncate / ellipsis*) di tabel Master SKU, header grup, Daftar Harga Offline, Riwayat Restok, dan Preview Import.
+  - Menambahkan **Floating Hover Tooltip** (`#floating-tooltip` & `initFloatingTooltip()`) yang langsung memunculkan teks lengkap secara instan saat kursor diarahkan ke nama produk/varian yang terpotong `...`.
+- **File yang Diubah:**
+  - `public/styles.css`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Hapus aturan `white-space: nowrap; overflow: hidden; text-overflow: ellipsis` pada `.product-title`, `.variant-sub`, dan `.truncate-cell` di `public/styles.css`, serta hapus `initFloatingTooltip()` dan atribut `data-full-text` di `public/app.js`.
+
+---
+
+## STEP-21 — Hapus Kolom Alias Packing dari Tabel Utama & Preview Import (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Menghapus kolom `Alias Packing` dari tabel Master SKU (`public/index.html` & `public/app.js`) dan tabel Preview Import agar tampilan tabel lebih lega.
+  - Menyesuaikan `colspan` baris kosong dan header grup dari `11` menjadi `10`, serta memperbarui placeholder kolom pencarian.
+  - Kolom database `packing_alias` dan API backend tetap dipertahankan agar data lama dan unit test tetap aman.
+- **File yang Diubah:**
+  - `public/index.html`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan `<th>Alias Packing</th>` dan `<td>${aliasHtml}</td>` serta ubah `colspan="10"` kembali ke `colspan="11"`.
+
+---
+
+## STEP-22 — Hapus Kolom Kategori dari Tabel Utama & Daftar Harga Offline (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Menghapus kolom `Kategori` dari tabel **Master SKU** dan tabel **Daftar Harga Offline** (`public/index.html` & `public/app.js`).
+  - Menyesuaikan `colspan` baris kosong dan header grup dari `10` → `9` (tabel utama) dan `6` → `5` (tabel offline).
+  - Kolom database `category` dan API backend tetap dipertahankan agar data dan unit test tetap aman.
+- **File yang Diubah:**
+  - `public/index.html`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan `<th>Kategori</th>`, `<td>${item.category ...}</td>`, serta kembalikan `colspan="9"` → `10` dan `colspan="5"` → `6`.
+
+---
+
+## STEP-23 — Hapus Semua Icon & Emoji dari UI LKO Omnichannel (2026-12-15)
+- **Ringkasan Perubahan:**
+  - Menghapus seluruh emoji dari tab navigasi, tombol aksi, label tema, mode grup, dropdown supplier, dan panduan OAuth Shopee di `public/index.html` dan `public/app.js`.
+  - Menghapus 3 elemen `<div class="empty-icon">` di `public/index.html` agar tampilan lebih bersih, ringkas, dan fokus pada data.
+- **File yang Diubah:**
+  - `public/index.html`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan emoji pada label tombol/navigasi serta `<div class="empty-icon">` jika ingin menampilkan ikon kembali.
