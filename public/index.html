@@ -297,6 +297,22 @@
         </div>
       </div>
 
+      <div class="toolbar card" style="margin-bottom: 16px; justify-content: space-between; align-items: center;">
+        <div class="filters" style="align-items: center;">
+          <label for="order-label-paper" class="muted-text" style="font-size: 12px; font-weight: 600;">Ukuran Resi Custom:</label>
+          <select id="order-label-paper" aria-label="Ukuran Kertas Resi">
+            <option value="80x100" selected>80 × 100 mm (Thermal)</option>
+            <option value="100x150">100 × 150 mm (Resi ID)</option>
+          </select>
+          <span id="orders-selected-count" class="muted-text" style="font-size: 12px;">0 pesanan dipilih</span>
+        </div>
+        <div class="filters">
+          <button id="btn-open-label-settings" class="btn btn-secondary btn-sm" type="button">Atur Template Resi</button>
+          <button id="btn-print-custom-batch" class="btn btn-primary btn-sm" type="button" disabled>Cetak Resi Custom (Terpilih)</button>
+          <button id="btn-print-official-batch" class="btn btn-secondary btn-sm" type="button" disabled>Unduh Resi Resmi Shopee (Terpilih)</button>
+        </div>
+      </div>
+
       <div class="card table-card">
         <div id="orders-empty-state" class="empty-state hidden">
           <h2>Belum Ada Pesanan Shopee Tersinkron</h2>
@@ -307,13 +323,15 @@
           <table class="sku-table">
             <thead>
               <tr>
+                <th class="check-col"><input id="orders-select-all" type="checkbox" aria-label="Pilih semua pesanan" /></th>
                 <th>No. Pesanan &amp; Tanggal</th>
                 <th>Status</th>
                 <th>Pembeli</th>
-                <th>Item Produk (Alias Packing)</th>
+                <th>Item (SKU &times; Qty)</th>
                 <th>Kurir &amp; Resi</th>
                 <th class="num">Total</th>
                 <th>Stok</th>
+                <th class="actions-col">Aksi Resi</th>
               </tr>
             </thead>
             <tbody id="orders-tbody"></tbody>
@@ -336,6 +354,7 @@
         <div class="stat-card">
           <span class="stat-label">Total Omzet</span>
           <strong class="stat-value" id="sales-stat-revenue">Rp 0</strong>
+          <span class="stat-sub" id="sales-stat-breakdown"></span>
         </div>
         <div class="stat-card">
           <span class="stat-label">Estimasi Laba</span>
@@ -353,14 +372,44 @@
           />
         </div>
         <div class="filters">
+          <select id="sales-month-preset" aria-label="Pilih Periode">
+            <option value="month" selected>Bulan Ini</option>
+            <option value="today">Hari Ini</option>
+            <option value="7d">7 Hari Terakhir</option>
+            <option value="30d">30 Hari Terakhir</option>
+            <option value="all">Semua Waktu</option>
+          </select>
           <input id="sales-date-from" type="date" aria-label="Dari Tanggal" />
           <input id="sales-date-to" type="date" aria-label="Sampai Tanggal" />
           <select id="sales-channel-filter" aria-label="Filter Channel">
             <option value="">Semua Channel</option>
+            <option value="shopee">Shopee</option>
             <option value="offline">Offline</option>
-            <option value="online">Online</option>
           </select>
-          <button id="btn-sales-refresh" class="btn btn-secondary" type="button">Refresh</button>
+          <button id="btn-sales-backfill" class="btn btn-primary btn-sm" type="button" title="Tarik riwayat pesanan Shopee 30 hari terakhir tanpa memotong stok">Tarik Riwayat 30 Hari</button>
+          <button id="btn-sales-refresh" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+        </div>
+      </div>
+
+      <div id="sales-backfill-banner" class="result-box ok hidden" style="margin-bottom: 14px;"></div>
+
+      <div id="sales-top-card" class="card table-card hidden" style="margin-bottom: 16px;">
+        <div style="padding: 12px 16px; border-bottom: 1px solid var(--border);">
+          <strong>Top 10 Produk Terlaris (Periode Dipilih)</strong>
+        </div>
+        <div class="table-wrapper">
+          <table class="sku-table compact">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>SKU</th>
+                <th>Nama Produk</th>
+                <th class="num">Total Qty</th>
+                <th class="num">Total Omzet</th>
+              </tr>
+            </thead>
+            <tbody id="sales-top-tbody"></tbody>
+          </table>
         </div>
       </div>
 
@@ -683,6 +732,22 @@
             </label>
           </div>
 
+          <div class="form-row align-center justify-between">
+            <label class="checkbox-label">
+              <input id="shopee-auto-sync-orders" type="checkbox" checked />
+              <span>Auto-sync pesanan Shopee otomatis di background</span>
+            </label>
+            <div class="form-group" style="min-width: 170px; margin-bottom: 0;">
+              <label for="shopee-auto-sync-interval">Interval Auto-Sync</label>
+              <select id="shopee-auto-sync-interval">
+                <option value="1">Setiap 1 Menit</option>
+                <option value="2" selected>Setiap 2 Menit</option>
+                <option value="5">Setiap 5 Menit</option>
+                <option value="10">Setiap 10 Menit</option>
+              </select>
+            </div>
+          </div>
+
           <div class="notion-actions-bar">
             <button type="submit" class="btn btn-primary">Simpan Konfigurasi</button>
             <button type="button" id="btn-shopee-connect" class="btn btn-secondary">Hubungkan Toko Shopee (OAuth)</button>
@@ -855,6 +920,129 @@
             </thead>
             <tbody id="opname-history-tbody"></tbody>
           </table>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Pengaturan Template Resi Custom (Gaya BigSeller) -->
+  <div id="modal-label-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-label-settings-title">
+    <div class="modal-backdrop" data-close="modal-label-settings"></div>
+    <div class="modal-panel" style="max-width: 980px;">
+      <div class="modal-header">
+        <h3 id="modal-label-settings-title">Ubah Template Label Pengiriman Kustom (Gaya BigSeller)</h3>
+        <button class="modal-close" type="button" data-close="modal-label-settings" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="form-label-settings" class="modal-body">
+        <div class="label-modal-grid">
+          <!-- LEFT COLUMN: LIVE PREVIEW -->
+          <div class="label-preview-col">
+            <div class="label-preview-stage">
+              <div id="label-template-preview" class="label-preview-paper"></div>
+            </div>
+            <div class="label-preview-caption">Preview Label Pengiriman Kustomisasi (80 &times; 100 mm)</div>
+          </div>
+
+          <!-- RIGHT COLUMN: BIGSELLER-STYLE OPTIONS -->
+          <div class="label-options-col">
+            <div class="option-card">
+              <div class="option-card-title">Pesan Mudah Pecah</div>
+              <div class="radio-group">
+                <label class="radio-label"><input type="radio" name="lbl-fragile-radio" value="0" /> Tidak Ada Pesan Mudah Pecah</label>
+                <label class="radio-label"><input type="radio" name="lbl-fragile-radio" value="1" checked /> Ada Pesan Mudah Pecah</label>
+              </div>
+              <div id="lbl-fragile-inputs" style="margin-top: 8px;">
+                <div class="form-row" style="margin-bottom: 6px;">
+                  <div class="form-group flex-1" style="margin-bottom: 0;">
+                    <input id="lbl-fragile-text" type="text" maxlength="18" placeholder="FRAGILE" />
+                  </div>
+                </div>
+                <textarea id="lbl-fragile-msg" rows="3" maxlength="100" placeholder="Pesan mudah pecah kustom mendukung penggantian baris"></textarea>
+                <div class="char-counter"><span id="lbl-fragile-count">0</span> / 100</div>
+              </div>
+            </div>
+
+            <div class="option-card">
+              <div class="option-card-title">Logo</div>
+              <div class="logo-option-row">
+                <div class="radio-group" style="flex:1;">
+                  <label class="radio-label"><input type="radio" name="lbl-logo-radio" value="marketplace" /> Logo Marketplace (Shopee)</label>
+                  <label class="radio-label"><input type="radio" name="lbl-logo-radio" value="custom" checked /> Logo Kustom</label>
+                </div>
+                <div id="lbl-logo-upload-wrap" class="logo-upload-box">
+                  <label for="lbl-logo-file" class="logo-upload-btn" title="Upload Logo Toko (otomatis dikonversi hitam-putih)">
+                    <span id="lbl-logo-thumb-box">+</span>
+                  </label>
+                  <input id="lbl-logo-file" type="file" accept="image/*" class="hidden" />
+                  <button id="lbl-logo-clear" type="button" class="btn btn-ghost btn-sm hidden" style="padding:2px 6px;font-size:11px;">Reset</button>
+                </div>
+              </div>
+              <div class="form-row" style="margin-top: 8px;">
+                <div class="form-group flex-1" style="margin-bottom:0;">
+                  <label for="lbl-monogram">Monogram Fallback</label>
+                  <input id="lbl-monogram" type="text" maxlength="6" placeholder="LKO" />
+                </div>
+                <div class="form-group flex-2" style="margin-bottom:0;">
+                  <label for="lbl-store-name">Nama Toko / Pengirim</label>
+                  <input id="lbl-store-name" type="text" placeholder="Lapak Kita Official" />
+                </div>
+              </div>
+              <div class="form-group" style="margin-top: 6px; margin-bottom:0;">
+                <label for="lbl-store-info">Info Kontak Toko</label>
+                <input id="lbl-store-info" type="text" placeholder="Kota Malang | WA: 085330278701" />
+              </div>
+            </div>
+
+            <div class="option-card">
+              <div class="option-card-title">Catatan Label Pengiriman</div>
+              <textarea id="lbl-custom-note" rows="3" maxlength="300" placeholder="Catatan tambahan (mis. Wajib video unboxing tanpa jeda untuk klaim komplain)"></textarea>
+              <div class="char-counter"><span id="lbl-note-count">0</span> / 300</div>
+            </div>
+
+            <div class="option-card">
+              <div class="option-card-title">Ukuran, Item &amp; Tampilan</div>
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label for="lbl-paper-size">Ukuran Kertas</label>
+                  <select id="lbl-paper-size">
+                    <option value="80x100">80 &times; 100 mm</option>
+                    <option value="100x150">100 &times; 150 mm</option>
+                  </select>
+                </div>
+                <div class="form-group flex-1">
+                  <label for="lbl-margin-mm">Margin</label>
+                  <select id="lbl-margin-mm">
+                    <option value="2">2 mm</option>
+                    <option value="3">3 mm</option>
+                    <option value="4">4 mm</option>
+                  </select>
+                </div>
+                <div class="form-group flex-2">
+                  <label for="lbl-item-mode">Format Item</label>
+                  <select id="lbl-item-mode">
+                    <option value="sku_only">Hanya SKU + Variasi (Hemat Kertas, 1 Baris)</option>
+                    <option value="sku_alias">SKU + Alias Packing</option>
+                    <option value="sku_product">SKU + Nama Produk</option>
+                    <option value="product_only">Nama Produk Saja</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row" style="flex-wrap: wrap; gap: 8px 14px; margin-top: 4px;">
+                <label class="checkbox-label"><input id="lbl-show-logo" type="checkbox" /> Tampilkan Logo</label>
+                <label class="checkbox-label"><input id="lbl-show-shopee" type="checkbox" /> Badge Shopee</label>
+                <label class="checkbox-label"><input id="lbl-show-sender" type="checkbox" /> Pengirim</label>
+                <label class="checkbox-label"><input id="lbl-show-numbers" type="checkbox" /> No. Urut</label>
+                <label class="checkbox-label"><input id="lbl-show-variant" type="checkbox" /> Varian</label>
+                <label class="checkbox-label"><input id="lbl-show-buyer-note" type="checkbox" /> Pesan Pembeli</label>
+                <label class="checkbox-label"><input id="lbl-show-custom-note" type="checkbox" /> Tampilkan Catatan</label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-label-settings">Batalkan</button>
+          <button type="submit" class="btn btn-primary">Konfirmasi &amp; Simpan</button>
         </div>
       </form>
     </div>

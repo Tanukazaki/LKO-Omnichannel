@@ -9,6 +9,10 @@ import ExcelJS from 'exceljs';
 import { createApp } from '../server.js';
 import { closeDb, upsertShopeeOrder } from '../src/db.js';
 import { generateShopeeSign } from '../src/shopee.js';
+import {
+  encodeCode128B,
+  generateShippingLabelPdfBuffer
+} from '../src/shippingLabelPdf.js';
 
 let server;
 let baseUrl;
@@ -659,5 +663,170 @@ describe('Master SKU API & Storage', () => {
 
     const opList = await (await fetch(`${baseUrl}/api/opnames`)).json();
     assert.ok(opList.items.some((o) => o.sku === 'KPI-LOW' && o.diff_qty === 11));
+  });
+
+  it('18. encodes Code128B and generates 80x100mm & 100x150mm custom thermal shipping label PDFs', async () => {
+    const pattern = encodeCode128B('SPXID049281726384');
+    assert.ok(pattern.startsWith('211214'), 'Code128B must start with Start-B pattern');
+    assert.ok(pattern.endsWith('2331112'), 'Code128B must end with Stop pattern');
+
+    const sampleOrders = [
+      {
+        order_sn: '261216ABC001',
+        shipping_carrier: 'SPX Express',
+        tracking_number: 'SPXID049281726384',
+        cod: true,
+        total_amount: 75000,
+        recipient_name: 'Budi Santoso',
+        recipient_phone: '081234567890',
+        recipient_address: 'Jl. Soekarno Hatta No. 10, Lowokwaru, Kota Malang',
+        sort_code: 'MLG-01-A',
+        deliver_area: 'LOWOKWARU',
+        message_to_seller: 'Tolong packing bubble wrap',
+        items: [
+          { sku: 'OFF-001', item_name: 'Produk Harga Beda', packing_alias: 'ALIAS-OFF-1', qty: 2 },
+          { sku: 'KPI-LOW', item_name: 'Produk Low', packing_alias: 'ALIAS-LOW', qty: 1 }
+        ]
+      },
+      {
+        order_sn: '261216ABC002',
+        shipping_carrier: 'SPX Express',
+        tracking_number: 'SPXID049281726399',
+        cod: false,
+        total_amount: 50000,
+        recipient_name: 'Siti',
+        items: [{ sku: 'OFF-001', item_name: 'Produk Harga Beda', qty: 1 }]
+      }
+    ];
+
+    const buf80 = await generateShippingLabelPdfBuffer(sampleOrders, { paperSize: '80x100' });
+    const txt80 = buf80.toString('latin1');
+    assert.ok(txt80.startsWith('%PDF-'));
+    assert.ok(txt80.includes('226.77'), 'Expected 80mm width (226.77pt)');
+    const pages80 = txt80.match(/\/Type\s*\/Page\b/g) || [];
+    assert.ok(pages80.length >= 2, `Expected >=2 pages for 2 orders, got ${pages80.length}`);
+
+    const buf100 = await generateShippingLabelPdfBuffer([sampleOrders[0]], { paperSize: '100x150' });
+    const txt100 = buf100.toString('latin1');
+    assert.ok(txt100.startsWith('%PDF-'));
+    assert.ok(txt100.includes('283.46'), 'Expected 100mm width (283.46pt)');
+  });
+
+  it('19. POST /api/shopee/shipping-label/custom generates PDF from local shopee_orders', async () => {
+    upsertShopeeOrder(
+      {
+        order_sn: '261216LOCAL01',
+        order_status: 'READY_TO_SHIP',
+        buyer_username: 'pembeli_lokal',
+        total_amount: 42000,
+        shipping_carrier: 'SPX Express',
+        tracking_number: 'SPXID9988776655',
+        create_time: Math.floor(Date.now() / 1000),
+        update_time: Math.floor(Date.now() / 1000),
+        items: [{ sku: 'OFF-001', item_name: 'Produk Harga Beda', model_name: 'Hitam', qty: 3, price: 14000 }]
+      },
+      { autoDeductStock: false }
+    );
+
+    const res = await fetch(`${baseUrl}/api/shopee/shipping-label/custom`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        order_sns: ['261216LOCAL01'],
+        paper_size: '80x100',
+        use_local_only: true
+      })
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/pdf');
+    const buf = Buffer.from(await res.arrayBuffer());
+    const txt = buf.toString('latin1');
+    assert.ok(txt.startsWith('%PDF-'));
+    assert.ok(txt.includes('226.77'));
+  });
+
+  it('19. aggregates unified sales report (Shopee + Offline), excludes cancelled Shopee orders, and counts today Shopee in KPI', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    upsertShopeeOrder(
+      {
+        order_sn: 'SP-REPORT-OK',
+        order_status: 'READY_TO_SHIP',
+        buyer_username: 'pembeli_shopee_1',
+        total_amount: 50000,
+        shipping_carrier: 'SPX',
+        create_time: nowSec,
+        update_time: nowSec,
+        items: [{ sku: 'KPI-LOW', item_name: 'Produk Stok Menipis', qty: 2, price: 25000 }]
+      },
+      { autoDeductStock: false }
+    );
+    upsertShopeeOrder(
+      {
+        order_sn: 'SP-REPORT-CANCEL',
+        order_status: 'CANCELLED',
+        buyer_username: 'batal_user',
+        total_amount: 99000,
+        shipping_carrier: 'SPX',
+        create_time: nowSec,
+        update_time: nowSec,
+        items: [{ sku: 'KPI-LOW', item_name: 'Produk Stok Menipis', qty: 5, price: 19800 }]
+      },
+      { autoDeductStock: false }
+    );
+
+    const repAll = await (await fetch(`${baseUrl}/api/sales/report`)).json();
+    assert.equal(repAll.ok, true);
+    assert.ok(repAll.items.some((x) => x.invoice_no === 'SP-REPORT-OK' && x.source === 'shopee'));
+    assert.ok(!repAll.items.some((x) => x.invoice_no === 'SP-REPORT-CANCEL'));
+    assert.ok(repAll.summary.shopee_revenue >= 50000);
+    assert.ok(repAll.top_products.some((tp) => tp.sku === 'KPI-LOW' && tp.total_qty >= 2));
+
+    const repShopee = await (await fetch(`${baseUrl}/api/sales/report?channel=shopee`)).json();
+    assert.ok(repShopee.items.every((x) => x.source === 'shopee'));
+
+    const repOff = await (await fetch(`${baseUrl}/api/sales/report?channel=offline`)).json();
+    assert.ok(repOff.items.every((x) => x.source === 'offline'));
+
+    const stats = await (await fetch(`${baseUrl}/api/skus/stats`)).json();
+    assert.ok(stats.today_sales_total >= 50000);
+  });
+
+  it('20. GET/PUT /api/shopee/shipping-label/config persists BigSeller-style options and applies them to custom PDF', async () => {
+    const get1 = await requestJson('/api/shopee/shipping-label/config');
+    assert.equal(get1.status, 200);
+    assert.equal(get1.data.config.paper_size, '80x100');
+    assert.equal(get1.data.config.show_fragile, true);
+    assert.equal(get1.data.config.show_shopee_badge, true);
+
+    const putRes = await requestJson('/api/shopee/shipping-label/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        item_display_mode: 'sku_product',
+        logo_mode: 'marketplace',
+        show_fragile: true,
+        fragile_text: 'PECAH BELAH',
+        fragile_message: 'Hati-hati!\nBarang mudah pecah',
+        custom_note: 'Wajib video unboxing!'
+      })
+    });
+    assert.equal(putRes.status, 200);
+    assert.equal(putRes.data.config.item_display_mode, 'sku_product');
+    assert.equal(putRes.data.config.logo_mode, 'marketplace');
+    assert.equal(putRes.data.config.fragile_text, 'PECAH BELAH');
+    assert.equal(putRes.data.config.fragile_message, 'Hati-hati!\nBarang mudah pecah');
+    assert.equal(putRes.data.config.custom_note, 'Wajib video unboxing!');
+
+    const pdfRes = await fetch(`${baseUrl}/api/shopee/shipping-label/custom`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        order_sns: ['261216LOCAL01'],
+        use_local_only: true
+      })
+    });
+    assert.equal(pdfRes.status, 200);
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    assert.ok(pdfBuf.toString('latin1').startsWith('%PDF-'));
   });
 });

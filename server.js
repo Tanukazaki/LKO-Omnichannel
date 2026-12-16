@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { initDb } from './src/db.js';
 import { createApiRouter } from './src/routes.js';
+import { startShopeeAutoSync } from './src/shopee.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,5 +40,6 @@ if (isDirectRun) {
   const app = createApp();
   app.listen(port, () => {
     console.log(`LKO Omnichannel Server berjalan di http://localhost:${port}`);
+    startShopeeAutoSync({ runInitial: true });
   });
 }

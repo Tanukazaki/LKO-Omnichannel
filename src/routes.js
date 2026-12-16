@@ -23,6 +23,7 @@ import {
   listSalesOrders,
   deleteSaleOrder,
   deleteSaleByInvoiceNo,
+  getUnifiedSalesReport,
   listShopeeOrders,
   getJsonMirrorData,
   normalizeSku
@@ -35,8 +36,18 @@ import {
   exchangeShopeeCode,
   syncShopeeProductsAndImages,
   pushStockToShopee,
-  syncShopeeOrders
+  syncShopeeOrders,
+  restartShopeeAutoSync,
+  startShopeeBackfill,
+  getShopeeBackfillState,
+  fetchShopeeShippingDataForOrders,
+  downloadOfficialShopeeShippingDocument
 } from './shopee.js';
+import {
+  generateShippingLabelPdfBuffer,
+  getShippingLabelConfig,
+  saveShippingLabelConfig
+} from './shippingLabelPdf.js';
 import {
   parseUploadedFile,
   buildImportPreview,
@@ -294,6 +305,17 @@ export function createApiRouter() {
     res.json({ ok: true, ...result });
   });
 
+  router.get('/sales/report', (req, res) => {
+    const result = getUnifiedSalesReport({
+      q: req.query.q,
+      date_from: req.query.date_from,
+      date_to: req.query.date_to,
+      channel: req.query.channel,
+      limit: req.query.limit
+    });
+    res.json({ ok: true, ...result });
+  });
+
   router.post('/sales/sync-invoice', (req, res) => {
     const result = syncSaleFromInvoice(req.body || {});
     res.status(result.action === 'created' ? 201 : 200).json({ ok: true, ...result });
@@ -492,6 +514,7 @@ export function createApiRouter() {
 
   router.post('/shopee/config', (req, res) => {
     const saved = saveShopeeConfig(req.body || {});
+    restartShopeeAutoSync();
     res.json(saved);
   });
 
@@ -507,6 +530,7 @@ export function createApiRouter() {
     }
     try {
       await exchangeShopeeCode(code, shop_id);
+      restartShopeeAutoSync();
       res.redirect('/?shopee=connected');
     } catch (err) {
       res.redirect('/?shopee_error=' + encodeURIComponent(err.message));
@@ -541,6 +565,7 @@ export function createApiRouter() {
       }
 
       const config = await exchangeShopeeCode(code, shopId);
+      restartShopeeAutoSync();
       res.json({ ok: true, config });
     })
   );
@@ -563,6 +588,16 @@ export function createApiRouter() {
     })
   );
 
+  router.post('/shopee/backfill-orders', (req, res) => {
+    const days = Number(req.body?.days || 30);
+    const state = startShopeeBackfill({ days });
+    res.json({ ok: true, state });
+  });
+
+  router.get('/shopee/backfill-progress', (req, res) => {
+    res.json({ ok: true, ...getShopeeBackfillState() });
+  });
+
   router.post(
     '/shopee/push-stock/:id',
     asyncHandler(async (req, res) => {
@@ -583,6 +618,111 @@ export function createApiRouter() {
     });
     res.json({ total: items.length, items });
   });
+
+  router.get('/shopee/shipping-label/config', (req, res) => {
+    res.json({ ok: true, config: getShippingLabelConfig() });
+  });
+
+  router.put('/shopee/shipping-label/config', (req, res) => {
+    const config = saveShippingLabelConfig(req.body || {});
+    res.json({ ok: true, config });
+  });
+
+  router.post(
+    '/shopee/shipping-label/custom',
+    asyncHandler(async (req, res) => {
+      const { order_sns = [], paper_size = '80x100', use_local_only = false } = req.body || {};
+      const cleanSns = [...new Set((Array.isArray(order_sns) ? order_sns : []).map((s) => String(s || '').trim()).filter(Boolean))];
+      if (cleanSns.length === 0) {
+        return res.status(400).json({ error: 'Pilih minimal 1 nomor pesanan Shopee.' });
+      }
+
+      const loadFromLocal = () => {
+        const allLocal = listShopeeOrders({ limit: 500 });
+        const bySn = new Map(allLocal.map((o) => [o.order_sn, o]));
+        return cleanSns
+          .map((sn) => bySn.get(sn))
+          .filter(Boolean)
+          .map((o) => ({
+            order_sn: o.order_sn,
+            order_status: o.order_status || '',
+            shipping_carrier: o.shipping_carrier || 'SPX Express',
+            tracking_number: o.tracking_number || '',
+            cod: false,
+            total_amount: Number(o.total_amount || 0),
+            buyer_username: o.buyer_username || '',
+            recipient_name: o.buyer_username || '',
+            recipient_phone: '',
+            recipient_address: '',
+            message_to_seller: '',
+            sort_code: '',
+            deliver_area: '',
+            items: (o.items || []).map((it) => {
+              const skuCode = normalizeSku(it.sku);
+              const masterSku = skuCode ? getSkuByCode(skuCode) : null;
+              return {
+                sku: skuCode,
+                item_name: it.item_name || '',
+                model_name: it.model_name || '',
+                packing_alias: masterSku?.packing_alias || '',
+                qty: Number(it.qty || 1),
+                price: Number(it.price || 0)
+              };
+            })
+          }));
+      };
+
+      let ordersData = [];
+      const cfg = getShopeeConfig();
+      if (!use_local_only && cfg.access_token && cfg.shop_id) {
+        try {
+          ordersData = await fetchShopeeShippingDataForOrders(cleanSns);
+        } catch {
+          ordersData = loadFromLocal();
+        }
+      } else {
+        ordersData = loadFromLocal();
+      }
+
+      if (ordersData.length === 0) {
+        return res.status(404).json({ error: 'Data pesanan tidak ditemukan untuk dicetak.' });
+      }
+
+      const savedCfg = getShippingLabelConfig();
+      const pdfBuffer = await generateShippingLabelPdfBuffer(ordersData, {
+        ...savedCfg,
+        paper_size: paper_size === '100x150' ? '100x150' : paper_size === '80x100' ? '80x100' : savedCfg.paper_size
+      });
+
+      const fileTag = cleanSns.length === 1 ? cleanSns[0] : `batch-${cleanSns.length}`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="resi-custom-${fileTag}.pdf"`);
+      res.send(pdfBuffer);
+    })
+  );
+
+  router.post(
+    '/shopee/shipping-label/official',
+    asyncHandler(async (req, res) => {
+      const { order_sns = [], document_type = 'THERMAL_AIR_WAYBILL' } = req.body || {};
+      const cleanSns = [...new Set((Array.isArray(order_sns) ? order_sns : []).map((s) => String(s || '').trim()).filter(Boolean))];
+      if (cleanSns.length === 0) {
+        return res.status(400).json({ error: 'Pilih minimal 1 nomor pesanan Shopee.' });
+      }
+
+      const result = await downloadOfficialShopeeShippingDocument(cleanSns, {
+        documentType: document_type
+      });
+
+      const fileTag = cleanSns.length === 1 ? cleanSns[0] : `batch-${cleanSns.length}`;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `inline; filename="resi-resmi-shopee-${fileTag}.pdf"`
+      );
+      res.send(result.buffer);
+    })
+  );
 
   return router;
 }

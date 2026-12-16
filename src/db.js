@@ -512,6 +512,39 @@ export function getStats({ status = '' } = {}) {
     WHERE sale_date = ?
   `).get(todayLocalIso);
 
+  const startOfDaySec = Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0).getTime() / 1000);
+  const endOfDaySec = startOfDaySec + 86399;
+  const todayShopeeRows = conn.prepare(`
+    SELECT total_amount, items_json
+    FROM shopee_orders
+    WHERE create_time >= ? AND create_time <= ?
+      AND order_status NOT IN ('CANCELLED', 'IN_CANCEL', 'UNPAID')
+  `).all(startOfDaySec, endOfDaySec);
+
+  let todayShopeeTotal = 0;
+  let todayShopeeProfit = 0;
+  if (todayShopeeRows.length > 0) {
+    const costMap = new Map(
+      conn.prepare('SELECT sku_normalized, cost_price FROM skus').all().map((r) => [r.sku_normalized, Number(r.cost_price || 0)])
+    );
+    for (const sp of todayShopeeRows) {
+      const amt = Number(sp.total_amount || 0);
+      todayShopeeTotal += amt;
+      let orderCost = 0;
+      try {
+        const items = JSON.parse(sp.items_json || '[]');
+        for (const it of items) {
+          const skuNorm = normalizeSku(it.sku || it.model_sku || it.item_sku);
+          const unitCost = costMap.get(skuNorm) || 0;
+          orderCost += unitCost * Number(it.qty || 0);
+        }
+      } catch {
+        // ignore invalid json
+      }
+      todayShopeeProfit += amt - orderCost;
+    }
+  }
+
   return {
     total: totalCount,
     by_type: {
@@ -529,9 +562,9 @@ export function getStats({ status = '' } = {}) {
     low_stock_count: Number(stockAlerts?.low_stock_count || 0),
     out_of_stock_count: Number(stockAlerts?.out_of_stock_count || 0),
     pending_orders_count: Number(pendingOrdersRow?.cnt || 0),
-    today_sales_count: Number(todaySalesRow?.cnt || 0),
-    today_sales_total: Number(todaySalesRow?.total_sales || 0),
-    today_profit_total: Number(todaySalesRow?.total_profit || 0),
+    today_sales_count: Number(todaySalesRow?.cnt || 0) + todayShopeeRows.length,
+    today_sales_total: Number(todaySalesRow?.total_sales || 0) + todayShopeeTotal,
+    today_profit_total: Number(todaySalesRow?.total_profit || 0) + todayShopeeProfit,
     categories,
     prefixes
   };
@@ -1374,7 +1407,7 @@ export function upsertShopeeOrder(orderData, { autoDeductStock = false } = {}) {
 /**
  * Lists synced Shopee orders enriched with packing_alias and image_url from Master SKU.
  */
-export function listShopeeOrders({ q = '', status = '', limit = 100 } = {}) {
+export function listShopeeOrders({ q = '', status = '', limit = 300 } = {}) {
   const conn = getDb();
   const conditions = [];
   const params = [];
@@ -1400,7 +1433,7 @@ export function listShopeeOrders({ q = '', status = '', limit = 100 } = {}) {
     sql += ' WHERE ' + conditions.join(' AND ');
   }
   sql += ' ORDER BY create_time DESC, id DESC LIMIT ?';
-  params.push(Math.max(1, Math.min(500, Number(limit) || 100)));
+  params.push(Math.max(1, Math.min(1000, Number(limit) || 300)));
 
   const skuLookupRows = conn
     .prepare('SELECT sku_normalized, packing_alias, image_url FROM skus')
@@ -2040,4 +2073,242 @@ export function listStockOpnames({ q = '', limit = 50 } = {}) {
   return conn
     .prepare('SELECT * FROM stock_opname_logs ORDER BY opname_date DESC, id DESC LIMIT ?')
     .all(lim);
+}
+
+function toLocalDateStr(unixSec) {
+  if (!unixSec) return '';
+  const d = new Date(Number(unixSec) * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Returns unified sales report combining offline/manual sales_orders and Shopee shopee_orders,
+ * with summary breakdown and top 10 best-selling products.
+ */
+export function getUnifiedSalesReport({
+  q = '',
+  date_from = '',
+  date_to = '',
+  channel = '',
+  limit = 200
+} = {}) {
+  const conn = getDb();
+  const cleanChannel = String(channel || '').trim().toLowerCase();
+  const cleanQ = String(q || '').trim().toLowerCase();
+  const cleanFrom = String(date_from || '').trim();
+  const cleanTo = String(date_to || '').trim();
+
+  const skuCostMap = new Map(
+    conn
+      .prepare('SELECT sku_normalized, cost_price, product_name FROM skus')
+      .all()
+      .map((r) => [r.sku_normalized, { cost: Number(r.cost_price || 0), name: r.product_name || '' }])
+  );
+
+  const combined = [];
+
+  // 1. Offline / Manual Sales
+  if (cleanChannel !== 'shopee') {
+    const offCond = [];
+    const offParams = [];
+    if (cleanFrom) {
+      offCond.push('sale_date >= ?');
+      offParams.push(cleanFrom);
+    }
+    if (cleanTo) {
+      offCond.push('sale_date <= ?');
+      offParams.push(cleanTo);
+    }
+    if (cleanChannel && cleanChannel !== 'shopee') {
+      offCond.push('LOWER(channel) = ?');
+      offParams.push(cleanChannel);
+    }
+    let sql = 'SELECT * FROM sales_orders';
+    if (offCond.length > 0) sql += ' WHERE ' + offCond.join(' AND ');
+    sql += ' ORDER BY sale_date DESC, id DESC';
+
+    const orders = conn.prepare(sql).all(...offParams);
+    if (orders.length > 0) {
+      const ids = orders.map((o) => o.id);
+      const placeholders = ids.map(() => '?').join(',');
+      const allItems = conn
+        .prepare(`SELECT * FROM sales_order_items WHERE sale_order_id IN (${placeholders}) ORDER BY id ASC`)
+        .all(...ids);
+      const itemMap = new Map();
+      for (const it of allItems) {
+        if (!itemMap.has(it.sale_order_id)) itemMap.set(it.sale_order_id, []);
+        itemMap.get(it.sale_order_id).push(it);
+      }
+
+      for (const o of orders) {
+        const items = itemMap.get(o.id) || [];
+        if (cleanQ) {
+          const hay = [
+            o.invoice_no,
+            o.buyer_name,
+            ...items.map((x) => `${x.sku} ${x.product_name}`)
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(cleanQ)) continue;
+        }
+        combined.push({
+          id: o.id,
+          source: 'offline',
+          invoice_no: o.invoice_no,
+          sale_date: o.sale_date,
+          create_time: Math.floor(new Date(o.created_at || o.sale_date).getTime() / 1000) || 0,
+          channel: o.channel || 'offline',
+          order_status: 'COMPLETED',
+          buyer_name: o.buyer_name || '',
+          buyer_phone: o.buyer_phone || '',
+          grand_total: Number(o.grand_total || 0),
+          total_qty: Number(o.total_qty || 0),
+          total_cost: Number(o.total_cost || 0),
+          estimated_profit: Number(o.estimated_profit || 0),
+          items
+        });
+      }
+    }
+  }
+
+  // 2. Shopee Orders (exclude cancelled/unpaid)
+  if (cleanChannel !== 'offline') {
+    const spCond = ["order_status NOT IN ('CANCELLED', 'IN_CANCEL', 'UNPAID')"];
+    const spParams = [];
+    if (cleanFrom) {
+      const fromSec = Math.floor(new Date(`${cleanFrom}T00:00:00`).getTime() / 1000);
+      if (Number.isFinite(fromSec)) {
+        spCond.push('create_time >= ?');
+        spParams.push(fromSec);
+      }
+    }
+    if (cleanTo) {
+      const toSec = Math.floor(new Date(`${cleanTo}T23:59:59`).getTime() / 1000);
+      if (Number.isFinite(toSec)) {
+        spCond.push('create_time <= ?');
+        spParams.push(toSec);
+      }
+    }
+    const spSql = `SELECT * FROM shopee_orders WHERE ${spCond.join(' AND ')} ORDER BY create_time DESC, id DESC`;
+    const spRows = conn.prepare(spSql).all(...spParams);
+
+    for (const row of spRows) {
+      let rawItems = [];
+      try {
+        rawItems = JSON.parse(row.items_json || '[]');
+      } catch {
+        rawItems = [];
+      }
+
+      if (cleanQ) {
+        const hay = [
+          row.order_sn,
+          row.buyer_username,
+          ...rawItems.map((x) => `${x.sku || ''} ${x.item_name || ''}`)
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(cleanQ)) continue;
+      }
+
+      let orderQty = 0;
+      let orderCost = 0;
+      const items = rawItems.map((it) => {
+        const skuNorm = normalizeSku(it.sku || it.model_sku || it.item_sku);
+        const qty = Number(it.qty || 0);
+        const unitPrice = Number(it.price || 0);
+        const skuMeta = skuCostMap.get(skuNorm);
+        const unitCost = skuMeta ? skuMeta.cost : 0;
+        orderQty += qty;
+        orderCost += unitCost * qty;
+        return {
+          sku: skuNorm,
+          product_name: it.item_name || skuMeta?.name || skuNorm || 'Produk Shopee',
+          model_name: it.model_name || '',
+          qty,
+          unit_price: unitPrice,
+          line_total: unitPrice * qty
+        };
+      });
+
+      const grandTotal = Number(row.total_amount || 0);
+      combined.push({
+        id: `sp-${row.id}`,
+        source: 'shopee',
+        invoice_no: row.order_sn,
+        sale_date: toLocalDateStr(row.create_time),
+        create_time: Number(row.create_time || 0),
+        channel: 'shopee',
+        order_status: row.order_status,
+        buyer_name: row.buyer_username || '',
+        buyer_phone: '',
+        grand_total: grandTotal,
+        total_qty: orderQty,
+        total_cost: orderCost,
+        estimated_profit: grandTotal - orderCost,
+        items
+      });
+    }
+  }
+
+  // Aggregate summary & top 10 products across all matching orders
+  let totalQty = 0;
+  let totalRevenue = 0;
+  let totalProfit = 0;
+  let shopeeOrders = 0;
+  let shopeeRevenue = 0;
+  let offlineOrders = 0;
+  let offlineRevenue = 0;
+  const prodMap = new Map();
+
+  for (const ord of combined) {
+    totalQty += ord.total_qty;
+    totalRevenue += ord.grand_total;
+    totalProfit += ord.estimated_profit;
+    if (ord.source === 'shopee') {
+      shopeeOrders++;
+      shopeeRevenue += ord.grand_total;
+    } else {
+      offlineOrders++;
+      offlineRevenue += ord.grand_total;
+    }
+
+    for (const it of ord.items || []) {
+      const key = it.sku || it.product_name || 'LAINNYA';
+      if (!prodMap.has(key)) {
+        prodMap.set(key, {
+          sku: it.sku || '',
+          product_name: it.product_name || key,
+          total_qty: 0,
+          total_revenue: 0
+        });
+      }
+      const entry = prodMap.get(key);
+      entry.total_qty += Number(it.qty || 0);
+      entry.total_revenue += Number(it.line_total || Number(it.unit_price || 0) * Number(it.qty || 0));
+    }
+  }
+
+  const topProducts = [...prodMap.values()]
+    .sort((a, b) => b.total_qty - a.total_qty || b.total_revenue - a.total_revenue)
+    .slice(0, 10);
+
+  combined.sort((a, b) => b.sale_date.localeCompare(a.sale_date) || b.create_time - a.create_time);
+  const lim = Math.max(1, Math.min(500, Number(limit) || 200));
+
+  return {
+    summary: {
+      total_orders: combined.length,
+      total_qty: totalQty,
+      total_revenue: totalRevenue,
+      total_profit: totalProfit,
+      shopee_orders: shopeeOrders,
+      shopee_revenue: shopeeRevenue,
+      offline_orders: offlineOrders,
+      offline_revenue: offlineRevenue
+    },
+    top_products: topProducts,
+    items: combined.slice(0, lim)
+  };
 }

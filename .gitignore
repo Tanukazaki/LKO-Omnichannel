@@ -4,6 +4,7 @@ data/*.db
 data/*.db-*
 data/notion-config.json
 data/shopee-config.json
+data/shipping-label-config.json
 data/master-sku.json
 data/*.tmp
 

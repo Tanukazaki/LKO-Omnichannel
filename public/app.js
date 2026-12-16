@@ -9,6 +9,8 @@ const state = {
   notionConfig: null,
   shopeeConfig: null,
   selectedIds: new Set(),
+  selectedOrderSns: new Set(),
+  shopeeOrders: [],
   groupByParent: localStorage.getItem('master-sku-group') === '1',
   collapsedGroups: new Set(),
   importRawRows: [],
@@ -215,7 +217,7 @@ function renderSupplierDropdown(item) {
   const logs = Array.isArray(item.recent_restocks) ? item.recent_restocks : [];
   if (logs.length === 0) {
     return item.last_supplier
-      ? `<div class="supplier-tag" title="Supplier terakhir${item.last_restock_at ? ` (${item.last_restock_at})` : ''}: ${escapeHtml(item.last_supplier)}">${escapeHtml(item.last_supplier)}</div>`
+      ? `<div class="supplier-tag" data-full-text="${escapeHtml(item.last_supplier)}${item.last_restock_at ? ` (${escapeHtml(item.last_restock_at)})` : ''}">${escapeHtml(item.last_supplier)}</div>`
       : '';
   }
 
@@ -236,7 +238,7 @@ function renderSupplierDropdown(item) {
 
   return `
     <details class="supplier-dropdown">
-      <summary class="supplier-dropdown-summary" title="Klik untuk lihat 5 transaksi kulakan terakhir">
+      <summary class="supplier-dropdown-summary" data-full-text="${label} (${logs.length})">
         ${label} (${logs.length}) ▾
       </summary>
       <div class="supplier-log-list">${rowsHtml}</div>
@@ -768,7 +770,7 @@ function renderRestocksTable(rows) {
           <div><span class="code-chip">${escapeHtml(r.sku)}</span></div>
           <div class="variant-sub" data-full-text="${escapeHtml(r.product_name)}">${escapeHtml(r.product_name)}</div>
         </td>
-        <td>${r.supplier_name ? escapeHtml(r.supplier_name) : '<span style="color:var(--muted)">—</span>'}</td>
+        <td>${r.supplier_name ? `<div class="truncate-sm" data-full-text="${escapeHtml(r.supplier_name)}">${escapeHtml(r.supplier_name)}</div>` : '<span style="color:var(--muted)">—</span>'}</td>
         <td class="num"><strong>+${Number(r.qty_in).toLocaleString('id-ID')}</strong></td>
         <td class="num">${formatRupiah(r.unit_price)}</td>
         <td class="num">${formatRupiah(r.total_cost)}</td>
@@ -1230,13 +1232,22 @@ async function loadShopeeConfig() {
     $('shopee-redirect-url').value = cfg.redirect_url || 'https://example.com';
     $('shopee-auto-sync-stock').checked = Boolean(cfg.auto_sync_stock);
     $('shopee-auto-deduct-stock').checked = Boolean(cfg.auto_deduct_stock);
+    $('shopee-auto-sync-orders').checked = cfg.auto_sync_orders !== false;
+    $('shopee-auto-sync-interval').value = String(cfg.auto_sync_interval_min || 2);
+    state.shopeeConnected = Boolean(cfg.connected);
     $('shopee-key-hint').textContent = cfg.partner_key_masked
       ? `Partner Key tersimpan: ${cfg.partner_key_masked} (kosongkan jika tidak ingin mengganti)`
       : 'Belum ada Partner Key tersimpan.';
 
     const infoEl = $('shopee-shop-info');
     if (cfg.connected) {
-      infoEl.textContent = `Terhubung ke: ${cfg.shop_name || 'Toko Shopee'} (Shop ID: ${cfg.shop_id})`;
+      const autoText = cfg.auto_sync_orders !== false
+        ? ` · Auto-sync aktif setiap ${cfg.auto_sync_interval_min || 2} menit`
+        : ' · Auto-sync nonaktif';
+      const lastSync = cfg.last_order_sync_at
+        ? ` · Terakhir: ${new Date(cfg.last_order_sync_at).toLocaleTimeString('id-ID')}`
+        : '';
+      infoEl.textContent = `Terhubung ke: ${cfg.shop_name || 'Toko Shopee'} (Shop ID: ${cfg.shop_id})${autoText}${lastSync}`;
     } else {
       infoEl.textContent = 'Status: Belum terhubung ke toko Shopee.';
     }
@@ -1261,7 +1272,9 @@ async function handleSaveShopeeConfig(e) {
       env: $('shopee-env').value,
       redirect_url: $('shopee-redirect-url').value.trim(),
       auto_sync_stock: $('shopee-auto-sync-stock').checked,
-      auto_deduct_stock: $('shopee-auto-deduct-stock').checked
+      auto_deduct_stock: $('shopee-auto-deduct-stock').checked,
+      auto_sync_orders: $('shopee-auto-sync-orders').checked,
+      auto_sync_interval_min: Number($('shopee-auto-sync-interval').value || 2)
     };
     await api('/api/shopee/config', {
       method: 'POST',
@@ -1365,6 +1378,67 @@ async function handleSyncShopeeOrders(fromOrdersTab = false) {
   }
 }
 
+function updateOrderSelectionBar() {
+  const count = state.selectedOrderSns.size;
+  const countEl = $('orders-selected-count');
+  const btnCustom = $('btn-print-custom-batch');
+  const btnOfficial = $('btn-print-official-batch');
+  const selectAll = $('orders-select-all');
+  if (countEl) countEl.textContent = `${count} pesanan dipilih`;
+  if (btnCustom) btnCustom.disabled = count === 0;
+  if (btnOfficial) btnOfficial.disabled = count === 0;
+  if (selectAll) {
+    const visible = state.shopeeOrders || [];
+    selectAll.checked = visible.length > 0 && visible.every((o) => state.selectedOrderSns.has(o.order_sn));
+  }
+}
+
+async function downloadShopeeLabel(mode, orderSns) {
+  const cleanSns = [...new Set((orderSns || []).filter(Boolean))];
+  if (cleanSns.length === 0) {
+    showToast('Pilih minimal 1 pesanan Shopee.', 'error');
+    return;
+  }
+  const isCustom = mode === 'custom';
+  const paperSize = $('order-label-paper')?.value || '80x100';
+  const endpoint = isCustom ? '/api/shopee/shipping-label/custom' : '/api/shopee/shipping-label/official';
+  const body = isCustom ? { order_sns: cleanSns, paper_size: paperSize } : { order_sns: cleanSns };
+
+  showToast(
+    isCustom
+      ? `Membuka Resi Custom (${cleanSns.length} pesanan)...`
+      : `Membuka Resi Resmi Shopee (${cleanSns.length} pesanan)...`,
+    'info'
+  );
+
+  // Open new tab synchronously on click so browser popup blocker allows it
+  const printTab = window.open('about:blank', '_blank');
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Gagal cetak resi (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    if (printTab && !printTab.closed) {
+      printTab.location.href = url;
+    } else {
+      window.open(url, '_blank');
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    showToast(isCustom ? 'Resi Custom siap cetak di tab baru' : 'Resi Resmi Shopee siap cetak di tab baru', 'success');
+  } catch (err) {
+    if (printTab && !printTab.closed) printTab.close();
+    showToast(err.message, 'error');
+  }
+}
+
 async function loadShopeeOrders() {
   const q = $('order-search').value.trim();
   const status = $('order-filter-status').value;
@@ -1383,6 +1457,7 @@ async function loadShopeeOrders() {
   if (rows.length === 0) {
     emptyEl.classList.remove('hidden');
     wrapEl.classList.add('hidden');
+    updateOrderSelectionBar();
     return;
   }
 
@@ -1396,34 +1471,46 @@ async function loadShopeeOrders() {
         : '—';
       const itemsHtml = (o.items || [])
         .map((it) => {
-          const label = it.packing_alias || it.item_name;
-          const skuTag = it.sku ? `<span class="code-chip">${escapeHtml(it.sku)}</span> ` : '';
-          return `<div style="margin-bottom:4px;">${skuTag}<strong>${escapeHtml(label)}</strong> × ${it.qty}</div>`;
+          const fullDetail =
+            [it.sku, it.item_name, it.model_name ? `(${it.model_name})` : ''].filter(Boolean).join(' — ') +
+            ` × ${it.qty}`;
+          if (it.sku) {
+            return `<span class="code-chip order-sku-chip" data-always-tooltip="1" data-full-text="${escapeHtml(fullDetail)}">${escapeHtml(it.sku)} &times; ${it.qty}</span>`;
+          }
+          return `<span class="truncate-cell" data-full-text="${escapeHtml(fullDetail)}">${escapeHtml(it.item_name)} &times; ${it.qty}</span>`;
         })
         .join('');
       const stockBadge = o.stock_deducted
         ? '<span class="badge badge-synced">Terpotong</span>'
         : '<span class="badge badge-pending">Belum</span>';
+      const checkedAttr = state.selectedOrderSns.has(o.order_sn) ? 'checked' : '';
 
       return `
         <tr>
+          <td class="check-col"><input class="order-checkbox" type="checkbox" data-order-sn="${escapeHtml(o.order_sn)}" ${checkedAttr} aria-label="Pilih pesanan ${escapeHtml(o.order_sn)}" /></td>
           <td>
             <div><span class="code-chip">${escapeHtml(o.order_sn)}</span></div>
             <div class="variant-sub">${escapeHtml(dateStr)}</div>
           </td>
           <td><span class="badge badge-induk">${escapeHtml(o.order_status)}</span></td>
-          <td>${escapeHtml(o.buyer_username || '—')}</td>
-          <td>${itemsHtml || '—'}</td>
+          <td><div class="truncate-sm" data-full-text="${escapeHtml(o.buyer_username || '')}">${escapeHtml(o.buyer_username || '—')}</div></td>
+          <td><div class="order-sku-list">${itemsHtml || '—'}</div></td>
           <td>
-            <div>${escapeHtml(o.shipping_carrier || '—')}</div>
-            ${o.tracking_number ? `<div class="variant-sub">${escapeHtml(o.tracking_number)}</div>` : ''}
+            <div class="truncate-sm" data-full-text="${escapeHtml(o.shipping_carrier || '')}">${escapeHtml(o.shipping_carrier || '—')}</div>
+            ${o.tracking_number ? `<div class="variant-sub" data-full-text="${escapeHtml(o.tracking_number)}">${escapeHtml(o.tracking_number)}</div>` : ''}
           </td>
           <td class="num"><strong>${formatRupiah(o.total_amount)}</strong></td>
           <td>${stockBadge}</td>
+          <td class="actions-col" style="white-space:nowrap;">
+            <button class="btn btn-primary btn-sm" type="button" data-print-custom="${escapeHtml(o.order_sn)}" title="Cetak Resi Custom 80x100mm (LKO + Alias Packing)">Resi Custom</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-print-official="${escapeHtml(o.order_sn)}" title="Unduh PDF Resi Resmi Shopee">Resi Resmi</button>
+          </td>
         </tr>
       `;
     })
     .join('');
+
+  updateOrderSelectionBar();
 }
 
 // --- Event Wiring ---
@@ -1466,7 +1553,7 @@ function initEvents() {
       e.preventDefault();
       $('search-input').focus();
     } else if (e.key === 'Escape') {
-      ['modal-sku', 'modal-import', 'modal-notion', 'modal-restock', 'modal-shopee', 'modal-image-preview'].forEach(closeModal);
+      ['modal-sku', 'modal-import', 'modal-notion', 'modal-restock', 'modal-shopee', 'modal-image-preview', 'modal-opname', 'modal-label-settings'].forEach(closeModal);
     }
   });
 
@@ -1483,9 +1570,14 @@ function initEvents() {
     clearTimeout(salesSearchTimer);
     salesSearchTimer = setTimeout(loadSales, 200);
   });
+  $('sales-month-preset').addEventListener('change', (e) => {
+    applySalesPreset(e.target.value);
+    loadSales();
+  });
   $('sales-date-from').addEventListener('change', loadSales);
   $('sales-date-to').addEventListener('change', loadSales);
   $('sales-channel-filter').addEventListener('change', loadSales);
+  $('btn-sales-backfill').addEventListener('click', handleStartShopeeBackfill);
   $('btn-sales-refresh').addEventListener('click', loadSales);
 
   $('sales-tbody').addEventListener('click', async (e) => {
@@ -1756,6 +1848,109 @@ function initEvents() {
     orderSearchTimer = setTimeout(loadShopeeOrders, 180);
   });
   $('order-filter-status').addEventListener('change', loadShopeeOrders);
+
+  $('orders-select-all').addEventListener('change', (e) => {
+    const visible = state.shopeeOrders || [];
+    if (e.target.checked) {
+      visible.forEach((o) => state.selectedOrderSns.add(o.order_sn));
+    } else {
+      visible.forEach((o) => state.selectedOrderSns.delete(o.order_sn));
+    }
+    document.querySelectorAll('.order-checkbox').forEach((cb) => {
+      cb.checked = e.target.checked;
+    });
+    updateOrderSelectionBar();
+  });
+
+  $('orders-tbody').addEventListener('change', (e) => {
+    const cb = e.target.closest('.order-checkbox');
+    if (!cb) return;
+    const sn = cb.dataset.orderSn;
+    if (cb.checked) state.selectedOrderSns.add(sn);
+    else state.selectedOrderSns.delete(sn);
+    updateOrderSelectionBar();
+  });
+
+  $('orders-tbody').addEventListener('click', (e) => {
+    const customBtn = e.target.closest('[data-print-custom]');
+    if (customBtn) {
+      downloadShopeeLabel('custom', [customBtn.dataset.printCustom]);
+      return;
+    }
+    const officialBtn = e.target.closest('[data-print-official]');
+    if (officialBtn) {
+      downloadShopeeLabel('official', [officialBtn.dataset.printOfficial]);
+    }
+  });
+
+  $('btn-print-custom-batch').addEventListener('click', () => {
+    downloadShopeeLabel('custom', [...state.selectedOrderSns]);
+  });
+  $('btn-print-official-batch').addEventListener('click', () => {
+    downloadShopeeLabel('official', [...state.selectedOrderSns]);
+  });
+  $('btn-open-label-settings').addEventListener('click', openLabelSettingsModal);
+  $('form-label-settings').addEventListener('submit', handleSaveLabelSettings);
+
+  document.querySelectorAll('input[name="lbl-fragile-radio"]').forEach((r) => {
+    r.addEventListener('change', () => {
+      const enabled = r.value === '1';
+      $('lbl-fragile-inputs').classList.toggle('hidden', !enabled);
+      renderLabelTemplatePreview();
+    });
+  });
+
+  document.querySelectorAll('input[name="lbl-logo-radio"]').forEach((r) => {
+    r.addEventListener('change', () => {
+      $('lbl-logo-upload-wrap').classList.toggle('hidden', r.value !== 'custom');
+      renderLabelTemplatePreview();
+    });
+  });
+
+  $('lbl-logo-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await convertLogoToMonochromePng(file);
+      state.labelLogoDataUrl = dataUrl;
+      updateLabelLogoThumb();
+      renderLabelTemplatePreview();
+      showToast('Logo kustom dikonversi hitam-putih', 'success');
+    } catch {
+      showToast('Gagal membaca file logo', 'error');
+    }
+  });
+
+  $('lbl-logo-clear').addEventListener('click', () => {
+    state.labelLogoDataUrl = '';
+    $('lbl-logo-file').value = '';
+    updateLabelLogoThumb();
+    renderLabelTemplatePreview();
+  });
+
+  [
+    'lbl-paper-size',
+    'lbl-margin-mm',
+    'lbl-monogram',
+    'lbl-store-name',
+    'lbl-store-info',
+    'lbl-item-mode',
+    'lbl-fragile-text',
+    'lbl-fragile-msg',
+    'lbl-custom-note',
+    'lbl-show-logo',
+    'lbl-show-shopee',
+    'lbl-show-sender',
+    'lbl-show-numbers',
+    'lbl-show-variant',
+    'lbl-show-buyer-note',
+    'lbl-show-custom-note'
+  ].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('input', renderLabelTemplatePreview);
+    el.addEventListener('change', renderLabelTemplatePreview);
+  });
 }
 
 function initFloatingTooltip() {
@@ -1776,7 +1971,8 @@ function initFloatingTooltip() {
     const target = e.target.closest('[data-full-text]');
     if (!target || target === activeEl) return;
     const text = target.dataset.fullText;
-    if (!text || target.scrollWidth <= target.clientWidth) {
+    const alwaysShow = target.dataset.alwaysTooltip === '1';
+    if (!text || (!alwaysShow && target.scrollWidth <= target.clientWidth)) {
       hideTooltip();
       return;
     }
@@ -1817,11 +2013,331 @@ function initFloatingTooltip() {
 
 initEvents();
 initFloatingTooltip();
+applySalesPreset('month');
 updateThemeToggleLabel();
 updateGroupToggleButton();
 loadDashboard();
 loadNotionConfig();
 loadShopeeConfig();
+loadShippingLabelConfig();
+
+async function loadShippingLabelConfig() {
+  try {
+    const res = await api('/api/shopee/shipping-label/config');
+    if (res.config?.paper_size && $('order-label-paper')) {
+      $('order-label-paper').value = res.config.paper_size;
+    }
+    state.labelConfig = res.config;
+  } catch {
+    // ignore initial load error
+  }
+}
+
+function convertLogoToMonochromePng(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 140;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        const scale = Math.min(size / img.width, size / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        const imgData = ctx.getImageData(0, 0, size, size);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const bw = lum < 165 ? 0 : 255;
+          d[i] = bw;
+          d[i + 1] = bw;
+          d[i + 2] = bw;
+          d[i + 3] = 255;
+        }
+        ctx.putImageData(imgData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function updateLabelLogoThumb() {
+  const thumbBox = $('lbl-logo-thumb-box');
+  const clearBtn = $('lbl-logo-clear');
+  if (!thumbBox) return;
+  if (state.labelLogoDataUrl) {
+    thumbBox.innerHTML = `<img src="${state.labelLogoDataUrl}" alt="Logo" />`;
+    if (clearBtn) clearBtn.classList.remove('hidden');
+  } else {
+    thumbBox.textContent = '+';
+    if (clearBtn) clearBtn.classList.add('hidden');
+  }
+}
+
+function readLabelFormDraft() {
+  const fragileRadio = document.querySelector('input[name="lbl-fragile-radio"]:checked');
+  const logoRadio = document.querySelector('input[name="lbl-logo-radio"]:checked');
+  return {
+    paper_size: $('lbl-paper-size').value,
+    margin_mm: Number($('lbl-margin-mm').value) || 3,
+    logo_mode: logoRadio ? logoRadio.value : 'custom',
+    logo_monogram: ($('lbl-monogram').value || 'LKO').trim().toUpperCase().slice(0, 6),
+    logo_data_url: state.labelLogoDataUrl || '',
+    store_name: $('lbl-store-name').value.trim() || 'Lapak Kita Official',
+    store_info: $('lbl-store-info').value.trim(),
+    item_display_mode: $('lbl-item-mode').value,
+    show_fragile: fragileRadio ? fragileRadio.value === '1' : true,
+    fragile_text: ($('lbl-fragile-text').value || 'FRAGILE').trim().toUpperCase(),
+    fragile_message: $('lbl-fragile-msg').value,
+    custom_note: $('lbl-custom-note').value,
+    show_store_logo: $('lbl-show-logo').checked,
+    show_shopee_badge: $('lbl-show-shopee').checked,
+    show_sender: $('lbl-show-sender').checked,
+    show_item_numbers: $('lbl-show-numbers').checked,
+    show_variant: $('lbl-show-variant').checked,
+    show_buyer_note: $('lbl-show-buyer-note').checked,
+    show_custom_note: $('lbl-show-custom-note').checked
+  };
+}
+
+function renderLabelTemplatePreview() {
+  const previewEl = $('label-template-preview');
+  if (!previewEl) return;
+  const c = readLabelFormDraft();
+
+  if ($('lbl-fragile-count')) $('lbl-fragile-count').textContent = String((c.fragile_message || '').length);
+  if ($('lbl-note-count')) $('lbl-note-count').textContent = String((c.custom_note || '').length);
+
+  const isMarketplace = c.logo_mode === 'marketplace';
+  let logoHtml = '';
+  if (c.show_store_logo && !isMarketplace) {
+    logoHtml = c.logo_data_url
+      ? `<img class="lp-logo-img" src="${c.logo_data_url}" alt="Logo" />`
+      : `<div class="lp-mono">${escapeHtml(c.logo_monogram || 'LKO')}</div>`;
+  }
+
+  const shopeeSvg = `
+    <span style="display:inline-flex;align-items:center;gap:3px;font-weight:800;font-size:10px;">
+      <svg viewBox="0 0 20 22" width="14" height="15" aria-hidden="true">
+        <path d="M6 6C6 3.5 7.8 2 10 2s4 1.5 4 4" stroke="#000" stroke-width="1.8" fill="none"/>
+        <rect x="2" y="6" width="16" height="14" rx="2" fill="#000"/>
+        <text x="10" y="16.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="800" font-family="Arial,sans-serif">S</text>
+      </svg>
+      Shopee
+    </span>
+  `;
+
+  const spxSvg = `
+    <span style="display:inline-flex;align-items:center;gap:3px;font-weight:800;font-size:9px;">
+      <svg viewBox="0 0 38 16" width="32" height="14" aria-hidden="true">
+        <line x1="0" y1="4" x2="5" y2="4" stroke="#000" stroke-width="1.4"/>
+        <line x1="1" y1="8" x2="5" y2="8" stroke="#000" stroke-width="1.4"/>
+        <line x1="0" y1="12" x2="5" y2="12" stroke="#000" stroke-width="1.4"/>
+        <rect x="7" y="1" width="30" height="14" rx="2.5" fill="#000"/>
+        <text x="22" y="11" text-anchor="middle" fill="#fff" font-size="9" font-weight="800" font-style="italic" font-family="Arial,sans-serif">SPX</text>
+      </svg>
+      Hemat
+    </span>
+  `;
+
+  const shopeeBadgeHtml =
+    isMarketplace || c.show_shopee_badge ? shopeeSvg : '';
+
+  const sampleItems = [
+    { sku: 'LKG-033', alias: 'LEGGING POLOS', name: 'Legging Wanita Polos', variant: 'Hitam - XL', qty: 2 },
+    { sku: '101-001', alias: 'PULPEN SPIRAL', name: 'Ballpoint Spiral Warna', variant: 'Biru', qty: 3 }
+  ];
+
+  const isSkuOnly = c.item_display_mode === 'sku_only';
+  const rowsHtml = sampleItems
+    .map((it, idx) => {
+      const prodText = c.item_display_mode === 'sku_alias' && it.alias ? it.alias : it.name;
+      const varText = c.show_variant ? it.variant : '-';
+      if (isSkuOnly) {
+        return `
+          <tr>
+            ${c.show_item_numbers ? `<td style="width:12px;">${idx + 1}</td>` : ''}
+            <td><strong>${escapeHtml(it.sku)}</strong></td>
+            ${c.show_variant ? `<td>${escapeHtml(varText)}</td>` : ''}
+            <td style="width:20px;text-align:right;"><strong>${it.qty}</strong></td>
+          </tr>
+        `;
+      }
+      return `
+        <tr>
+          ${c.show_item_numbers ? `<td style="width:12px;">${idx + 1}</td>` : ''}
+          <td>${escapeHtml(prodText)}</td>
+          <td style="width:46px;">${escapeHtml(it.sku)}</td>
+          <td style="width:44px;">${escapeHtml(varText)}</td>
+          <td style="width:18px;text-align:right;">${it.qty}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const fragileSvg = `
+    <svg viewBox="0 0 24 28" width="24" height="28" aria-hidden="true">
+      <path d="M5 2h14l-1.5 9c-.4 2.5-2.6 4.2-5.5 4.2S6.9 13.5 6.5 11L5 2z" fill="#000"/>
+      <path d="M11 3l2.2 4-2 3 1.8 3.5" stroke="#fff" stroke-width="1.5" fill="none"/>
+      <rect x="11" y="15" width="2" height="9" fill="#000"/>
+      <rect x="7" y="24" width="10" height="2.2" fill="#000"/>
+    </svg>
+  `;
+
+  const fragileHtml = c.show_fragile
+    ? `
+      <div class="lbl-fragile-banner">
+        <div>${fragileSvg}</div>
+        <div class="lbl-fragile-center">
+          <strong>${escapeHtml(c.fragile_text || 'FRAGILE')}</strong>
+          <span>MUDAH PECAH</span>
+        </div>
+        <div class="lbl-fragile-msg">${escapeHtml(c.fragile_message || 'Mudah Pecah!\nJangan dilempar!')}</div>
+      </div>
+    `
+    : '';
+
+  previewEl.innerHTML = `
+    <div class="lp-frame">
+      <div class="lp-head">
+        <div class="lp-head-left" style="align-items:center;">
+          ${logoHtml}
+          ${shopeeBadgeHtml || `<span style="font-weight:800;font-size:9px;">${escapeHtml(c.store_name)}</span>`}
+        </div>
+        <div>${spxSvg}</div>
+      </div>
+      <div class="lp-resi-box">No. Resi: SPXID049281726384</div>
+      <div class="lp-barcode-bars"></div>
+      <div class="lp-two-col">
+        <div>
+          <div><strong>Penerima:</strong> Budi 08123456789</div>
+          <div style="font-size:7px;">Jl. Soekarno Hatta No. 10, Lowokwaru, Kota Malang</div>
+        </div>
+        <div>
+          ${c.show_sender ? `<div><strong>Pengirim:</strong> ${escapeHtml(c.store_name)}</div><div style="font-size:7px;">${escapeHtml(c.store_info || '')}</div>` : ''}
+        </div>
+      </div>
+      <div class="lp-sort-grid">
+        <div>MLG-01-A</div>
+        <div>LOWOKWARU</div>
+      </div>
+      <div class="lp-cashless-strip">
+        <div>CASHLESS</div>
+        <div>Penjual tidak perlu bayar ongkir ke Kurir</div>
+      </div>
+      <div class="lp-order-row">
+        <div>
+          <div><strong>No. Pesanan:</strong> 261216UCGHW68</div>
+          <div style="font-size:7px;">Total Belanja: Rp 75.000</div>
+        </div>
+        <div class="lp-mini-barcode"></div>
+      </div>
+      <div class="lp-zone-divider"></div>
+      ${fragileHtml}
+      <table class="lp-table" style="font-size:7px;">
+        <thead>
+          <tr>
+            ${c.show_item_numbers ? '<th style="width:12px;">#</th>' : ''}
+            ${isSkuOnly ? '' : '<th>Nama Produk</th>'}
+            <th>SKU</th>
+            ${!isSkuOnly || c.show_variant ? '<th>Variasi</th>' : ''}
+            <th style="width:20px;text-align:right;">Qty</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div class="lbl-total-row">
+        <span style="font-size:7px;">Total: 2 produk (5 pcs)</span>
+        <div class="lbl-total-box"><span>Total</span><span>5</span></div>
+      </div>
+      ${c.show_buyer_note ? '<div style="font-size:7px;margin-top:3px;">Pesan: Packing rapi ya kak</div>' : ''}
+      ${c.show_custom_note && c.custom_note ? `<div style="font-size:7px;margin-top:2px;white-space:pre-line;">${escapeHtml(c.custom_note)}</div>` : ''}
+    </div>
+  `;
+}
+
+async function openLabelSettingsModal() {
+  try {
+    const res = await api('/api/shopee/shipping-label/config');
+    const c = res.config || {};
+    state.labelConfig = c;
+    state.labelLogoDataUrl = c.logo_data_url || '';
+
+    $('lbl-paper-size').value = c.paper_size || '80x100';
+    $('lbl-margin-mm').value = String(c.margin_mm || 3);
+    $('lbl-monogram').value = c.logo_monogram || 'LKO';
+    $('lbl-store-name').value = c.store_name || '';
+    $('lbl-store-info').value = c.store_info || '';
+    $('lbl-item-mode').value = c.item_display_mode || 'sku_alias';
+    $('lbl-fragile-text').value = c.fragile_text || 'FRAGILE';
+    $('lbl-fragile-msg').value = c.fragile_message || '';
+    $('lbl-custom-note').value = c.custom_note || '';
+    $('lbl-show-logo').checked = c.show_store_logo !== false;
+    $('lbl-show-shopee').checked = c.show_shopee_badge !== false;
+    $('lbl-show-sender').checked = c.show_sender !== false;
+    $('lbl-show-numbers').checked = c.show_item_numbers !== false;
+    $('lbl-show-variant').checked = c.show_variant !== false;
+    $('lbl-show-buyer-note').checked = c.show_buyer_note !== false;
+    $('lbl-show-custom-note').checked = c.show_custom_note !== false;
+
+    const fragileVal = c.show_fragile !== false ? '1' : '0';
+    document.querySelectorAll('input[name="lbl-fragile-radio"]').forEach((r) => {
+      r.checked = r.value === fragileVal;
+    });
+    $('lbl-fragile-inputs').classList.toggle('hidden', fragileVal !== '1');
+
+    const logoVal = c.logo_mode === 'marketplace' ? 'marketplace' : 'custom';
+    document.querySelectorAll('input[name="lbl-logo-radio"]').forEach((r) => {
+      r.checked = r.value === logoVal;
+    });
+    $('lbl-logo-upload-wrap').classList.toggle('hidden', logoVal !== 'custom');
+
+    updateLabelLogoThumb();
+    renderLabelTemplatePreview();
+    openModal('modal-label-settings');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleSaveLabelSettings(e) {
+  e.preventDefault();
+  try {
+    const payload = readLabelFormDraft();
+    const res = await api('/api/shopee/shipping-label/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+    state.labelConfig = res.config;
+    if ($('order-label-paper') && res.config?.paper_size) {
+      $('order-label-paper').value = res.config.paper_size;
+    }
+    closeModal('modal-label-settings');
+    showToast('Template resi custom disimpan', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// Auto-refresh UI setiap 60 detik saat tab aktif & Shopee terhubung
+setInterval(() => {
+  if (document.hidden || !state.shopeeConnected) return;
+  loadDashboard();
+  const ordersTab = $('tab-orders');
+  if (ordersTab && !ordersTab.classList.contains('hidden')) {
+    loadShopeeOrders();
+  }
+}, 60000);
 
 // Show OAuth callback toast if redirected from Shopee
 const urlParams = new URLSearchParams(window.location.search);
@@ -1831,6 +2347,80 @@ if (urlParams.get('shopee') === 'connected') {
 } else if (urlParams.get('shopee_error')) {
   showToast(`Gagal menghubungkan Shopee: ${urlParams.get('shopee_error')}`, 'error');
   window.history.replaceState({}, '', '/');
+}
+
+function toLocalIsoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function applySalesPreset(preset) {
+  const now = new Date();
+  const today = toLocalIsoDate(now);
+  if (preset === 'today') {
+    $('sales-date-from').value = today;
+    $('sales-date-to').value = today;
+  } else if (preset === '7d') {
+    const start = new Date(now.getTime() - 6 * 86400000);
+    $('sales-date-from').value = toLocalIsoDate(start);
+    $('sales-date-to').value = today;
+  } else if (preset === '30d') {
+    const start = new Date(now.getTime() - 29 * 86400000);
+    $('sales-date-from').value = toLocalIsoDate(start);
+    $('sales-date-to').value = today;
+  } else if (preset === 'all') {
+    $('sales-date-from').value = '';
+    $('sales-date-to').value = '';
+  } else {
+    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+    $('sales-date-from').value = toLocalIsoDate(firstDay);
+    $('sales-date-to').value = today;
+  }
+}
+
+let backfillPollTimer = null;
+async function handleStartShopeeBackfill() {
+  const btn = $('btn-sales-backfill');
+  const banner = $('sales-backfill-banner');
+  btn.disabled = true;
+  try {
+    await api('/api/shopee/backfill-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days: 30 })
+    });
+    banner.className = 'result-box ok';
+    banner.classList.remove('hidden');
+    banner.textContent = 'Memulai penarikan riwayat pesanan Shopee 30 hari terakhir...';
+
+    if (backfillPollTimer) clearInterval(backfillPollTimer);
+    backfillPollTimer = setInterval(async () => {
+      try {
+        const st = await api('/api/shopee/backfill-progress');
+        if (st.running) {
+          banner.textContent = `Menarik riwayat Shopee: batch ${st.completed_chunks}/${st.total_chunks} (${st.current_range || '...'}) · ${st.processed_orders}/${st.total_orders_found} pesanan (${st.new_orders} baru)...`;
+        } else {
+          clearInterval(backfillPollTimer);
+          backfillPollTimer = null;
+          btn.disabled = false;
+          if (st.error) {
+            banner.className = 'result-box err';
+            banner.textContent = `Gagal tarik riwayat: ${st.error}`;
+          } else {
+            banner.className = 'result-box ok';
+            banner.textContent = `Selesai! ${st.processed_orders} pesanan Shopee ditarik (${st.new_orders} baru, ${st.updated_orders} diperbarui) tanpa mengubah stok.`;
+            await Promise.all([loadSales(), loadDashboard()]);
+          }
+        }
+      } catch {
+        clearInterval(backfillPollTimer);
+        backfillPollTimer = null;
+        btn.disabled = false;
+      }
+    }, 2000);
+  } catch (err) {
+    btn.disabled = false;
+    showToast(err.message, 'error');
+  }
 }
 
 async function loadSales() {
@@ -1845,12 +2435,35 @@ async function loadSales() {
     if (dateTo) params.set('date_to', dateTo);
     if (channel) params.set('channel', channel);
 
-    const data = await api(`/api/sales?${params.toString()}`);
+    const data = await api(`/api/sales/report?${params.toString()}`);
     const summary = data.summary || {};
     $('sales-stat-orders').textContent = Number(summary.total_orders || 0).toLocaleString('id-ID');
     $('sales-stat-qty').textContent = Number(summary.total_qty || 0).toLocaleString('id-ID');
     $('sales-stat-revenue').textContent = formatRupiah(summary.total_revenue || 0);
-    $('sales-stat-profit').textContent = formatRupiah(summary.estimated_profit || 0);
+    $('sales-stat-profit').textContent = formatRupiah(summary.total_profit || 0);
+    $('sales-stat-breakdown').textContent = `Shopee: ${formatRupiah(summary.shopee_revenue || 0)} · Offline: ${formatRupiah(summary.offline_revenue || 0)}`;
+
+    const topCard = $('sales-top-card');
+    const topTbody = $('sales-top-tbody');
+    const topProducts = data.top_products || [];
+    if (topProducts.length > 0) {
+      topCard.classList.remove('hidden');
+      topTbody.innerHTML = topProducts
+        .map(
+          (tp, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>${tp.sku ? `<span class="code-chip">${escapeHtml(tp.sku)}</span>` : '<span style="color:var(--muted)">—</span>'}</td>
+            <td class="truncate-cell" data-full-text="${escapeHtml(tp.product_name)}">${escapeHtml(tp.product_name)}</td>
+            <td class="num"><strong>${Number(tp.total_qty || 0).toLocaleString('id-ID')}</strong></td>
+            <td class="num">${formatRupiah(tp.total_revenue || 0)}</td>
+          </tr>
+        `
+        )
+        .join('');
+    } else {
+      topCard.classList.add('hidden');
+    }
 
     const tbody = $('sales-tbody');
     const items = data.items || [];
@@ -1858,7 +2471,7 @@ async function loadSales() {
       tbody.innerHTML = `
         <tr>
           <td colspan="8" style="text-align:center; padding: 32px; color: var(--muted);">
-            Belum ada catatan penjualan. Buat invoice di aplikasi Invoice Thermal dengan centang auto-catat penjualan.
+            Belum ada catatan penjualan pada periode ini. Klik "Tarik Riwayat 30 Hari" untuk memuat penjualan Shopee bulan ini.
           </td>
         </tr>
       `;
@@ -1867,29 +2480,51 @@ async function loadSales() {
 
     tbody.innerHTML = items
       .map((order) => {
-        const itemsSummary = (order.items || [])
-          .map((it) => {
-            const skuPrefix = it.sku ? `[${escapeHtml(it.sku)}] ` : '';
-            const negTag =
-              it.new_stock !== null && it.new_stock !== undefined && Number(it.new_stock) < 0
-                ? ` <span class="stock-negative">(stok: ${it.new_stock})</span>`
-                : '';
-            return `<div class="sales-item-chip">${skuPrefix}${escapeHtml(it.product_name)} &times; ${it.qty}${negTag}</div>`;
-          })
-          .join('');
+        let itemsSummary = '';
+        if (order.source === 'shopee') {
+          itemsSummary = `<div class="order-sku-list">${(order.items || [])
+            .map((it) => {
+              const fullDetail =
+                [it.sku, it.product_name, it.model_name ? `(${it.model_name})` : ''].filter(Boolean).join(' — ') +
+                ` × ${it.qty}`;
+              if (it.sku) {
+                return `<span class="code-chip order-sku-chip" data-always-tooltip="1" data-full-text="${escapeHtml(fullDetail)}">${escapeHtml(it.sku)} &times; ${it.qty}</span>`;
+              }
+              return `<span class="truncate-cell" data-full-text="${escapeHtml(fullDetail)}">${escapeHtml(it.product_name)} &times; ${it.qty}</span>`;
+            })
+            .join('')}</div>`;
+        } else {
+          itemsSummary = (order.items || [])
+            .map((it) => {
+              const skuPrefix = it.sku ? `[${escapeHtml(it.sku)}] ` : '';
+              const negTag =
+                it.new_stock !== null && it.new_stock !== undefined && Number(it.new_stock) < 0
+                  ? ` <span class="stock-negative">(stok: ${it.new_stock})</span>`
+                  : '';
+              const rawText = `${it.sku ? `[${it.sku}] ` : ''}${it.product_name} × ${it.qty}`;
+              return `<div class="sales-item-chip" data-full-text="${escapeHtml(rawText)}">${skuPrefix}${escapeHtml(it.product_name)} &times; ${it.qty}${negTag}</div>`;
+            })
+            .join('');
+        }
+
+        const isShopee = order.source === 'shopee';
+        const channelBadge = isShopee
+          ? '<span class="badge badge-shopee">SHOPEE</span>'
+          : `<span class="badge badge-tunggal">${escapeHtml((order.channel || 'offline').toUpperCase())}</span>`;
+        const actionCell = isShopee
+          ? `<span class="badge badge-synced">${escapeHtml(order.order_status || 'OK')}</span>`
+          : `<button class="btn btn-sm btn-danger" type="button" data-delete-sale="${order.id}" title="Hapus &amp; kembalikan stok">Hapus</button>`;
 
         return `
           <tr>
             <td>${escapeHtml(order.sale_date)}</td>
             <td><strong>${escapeHtml(order.invoice_no)}</strong></td>
-            <td><span class="badge badge-tunggal">${escapeHtml((order.channel || 'offline').toUpperCase())}</span></td>
-            <td>${escapeHtml(order.buyer_name || '—')}${order.buyer_phone ? `<br><small class="muted-text">${escapeHtml(order.buyer_phone)}</small>` : ''}</td>
+            <td>${channelBadge}</td>
+            <td><div class="truncate-sm" data-full-text="${escapeHtml(order.buyer_name || '')}">${escapeHtml(order.buyer_name || '—')}</div>${order.buyer_phone ? `<small class="muted-text truncate-sm">${escapeHtml(order.buyer_phone)}</small>` : ''}</td>
             <td>${itemsSummary || '—'}</td>
             <td class="num"><strong>${formatRupiah(order.grand_total)}</strong></td>
             <td class="num">${formatRupiah(order.estimated_profit)}</td>
-            <td class="actions-col">
-              <button class="btn btn-sm btn-danger" type="button" data-delete-sale="${order.id}" title="Hapus &amp; kembalikan stok">Hapus</button>
-            </td>
+            <td class="actions-col">${actionCell}</td>
           </tr>
         `;
       })
@@ -2052,7 +2687,7 @@ async function loadOpnameHistory() {
             <td class="num">${Number(o.system_stock).toLocaleString('id-ID')}</td>
             <td class="num"><strong>${Number(o.physical_stock).toLocaleString('id-ID')}</strong></td>
             <td class="num"><strong class="${diffCls}">${escapeHtml(diffText)}</strong></td>
-            <td>${o.notes ? escapeHtml(o.notes) : '<span style="color:var(--muted)">—</span>'}</td>
+            <td>${o.notes ? `<div class="truncate-cell" data-full-text="${escapeHtml(o.notes)}">${escapeHtml(o.notes)}</div>` : '<span style="color:var(--muted)">—</span>'}</td>
           </tr>
         `;
       })

@@ -249,3 +249,75 @@ Untuk membatalkan perubahan tertentu, cukup sebutkan nomor step-nya (contoh: **"
   - `public/app.js`
   - `UPDATE_LOG.md`
 - **Catatan Undo:** Kembalikan `.export-group` + `#btn-open-import` di `public/index.html` dan hapus listener dropdown di `public/app.js`.
+
+---
+
+## STEP-27 — Text Truncate Universal + Pesanan Shopee Mode SKU + Tooltip (2026-12-16)
+- **Ringkasan Perubahan:**
+  - Menerapkan *text truncate / ellipsis* (`.truncate-cell`, `.truncate-sm`, `.sales-item-chip`) + *floating hover tooltip* secara merata di seluruh detail tabel (Master SKU, Supplier, Barang Masuk / Restok, Pesanan Shopee, Laporan Penjualan, dan Riwayat Stock Opname).
+  - Mengubah kolom item di tab **Pesanan Shopee** menjadi **`Item (SKU × Qty)`** yang ringkas dengan chip SKU (`order-sku-chip`), dan langsung memunculkan nama produk + varian lengkap via hover tooltip (`data-always-tooltip="1"`).
+- **File yang Diubah:**
+  - `public/index.html`
+  - `public/styles.css`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan `itemsHtml` di `loadShopeeOrders()` dan hapus `data-always-tooltip` / `.truncate-sm` jika ingin menampilkan nama panjang langsung di tabel.
+
+---
+
+## STEP-28 — Auto-Sync Pesanan Shopee + Penarikan Lengkap Per Status (2026-12-16)
+- **Ringkasan Perubahan:**
+  - Mengupgrade `syncShopeeOrders()` di `src/shopee.js` agar menarik **semua halaman (`page_size: 100`) per status aktif** (`READY_TO_SHIP`, `PROCESSED`, `RETRY_SHIP`, `UNPAID`) + update terbaru (`update_time`), sehingga seluruh pesanan *Perlu Diproses* (87+ order) tertarik lengkap tanpa terpotong di 50 baris.
+  - Menaikkan batas `listShopeeOrders()` di `src/db.js` menjadi 300 (maksimal 1000).
+  - Menambahkan **Background Auto-Sync Scheduler** (`startShopeeAutoSync`, `restartShopeeAutoSync`, `getShopeeAutoSyncState`) di `src/shopee.js`, `server.js`, dan `src/routes.js` yang otomatis menarik pesanan Shopee setiap 2 menit (dapat diatur `1 / 2 / 5 / 10 menit` di modal Shopee).
+  - Menambahkan pengaturan **Auto-Sync Pesanan** di modal Shopee (`public/index.html`, `public/app.js`) serta **Auto-Refresh UI** setiap 60 detik saat tab browser aktif.
+- **File yang Diubah:**
+  - `src/db.js`
+  - `src/shopee.js`
+  - `src/routes.js`
+  - `server.js`
+  - `public/index.html`
+  - `public/app.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Matikan centang *Auto-sync pesanan Shopee otomatis* di modal Shopee, atau revert commit untuk mengembalikan ke sinkronisasi manual.
+
+---
+
+## STEP-29 — Tarik Riwayat Shopee 30 Hari + Laporan Penjualan Bulanan Gabungan (2026-12-16)
+- **Ringkasan Perubahan:**
+  - Menambahkan fitur **Tarik Riwayat 30 Hari** (*chunked backfill* per 3 hari dengan progress live `POST /api/shopee/backfill-orders` & `GET /api/shopee/backfill-progress`) di `src/shopee.js` dan `src/routes.js` dengan `autoDeductStock: false` agar aman tanpa mengganggu stok gudang.
+  - Menambahkan `getUnifiedSalesReport()` & endpoint `GET /api/sales/report` di `src/db.js` dan `src/routes.js` untuk menggabungkan penjualan **Shopee + Offline** dalam satu laporan bulanan, lengkap dengan breakdown omzet per channel dan **Top 10 Produk Terlaris**.
+  - Memperbarui `getStats()` agar kartu KPI **Penjualan Hari Ini** menghitung gabungan transaksi Offline + Shopee hari ini.
+  - Memperbarui tab **Laporan Penjualan** (`public/index.html` & `public/app.js`) dengan preset periode (`Bulan Ini`, `Hari Ini`, `7 Hari`, `30 Hari`, `Semua`), filter channel (`Shopee`/`Offline`), tombol `Tarik Riwayat 30 Hari` beserta banner progress, serta tabel **Top 10 Produk Terlaris**.
+- **File yang Diubah:**
+  - `src/shopee.js`
+  - `src/db.js`
+  - `src/routes.js`
+  - `public/index.html`
+  - `public/app.js`
+  - `test/api.test.js` (menambah tes #19)
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Kembalikan `loadSales()` untuk memanggil `/api/sales` jika hanya ingin menampilkan penjualan offline.
+
+---
+
+## STEP-30 — Pasang Logo Resmi PNG Shopee & SPX Express di Resi Thermal Custom (2026-12-16)
+- **Ringkasan Perubahan:**
+  - Menyimpan logo resmi monokrom transparan `shopee.png` (`450x142`) dan mengonversi + *auto-crop* logo `spx.png` (`381x156`) ke folder `assets/logos/`.
+  - Memperbarui `drawShopeeLogo()` dan `drawCourierLogo()` di `src/shippingLabelPdf.js` agar otomatis memakai logo PNG resmi dari `assets/logos/` (dengan fallback vektor/teks jika kurir lain belum punya file logo).
+- **File yang Ditambah / Diubah:**
+  - `assets/logos/shopee.png` (baru)
+  - `assets/logos/spx.png` (baru)
+  - `src/shippingLabelPdf.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Hapus `assets/logos/` atau hapus pemanggilan `doc.image(...)` di `src/shippingLabelPdf.js` untuk kembali ke gambar vektor.
+
+---
+
+## STEP-31 — Perbaiki Error `order_status is invalid` pada Shopee Order Sync (2026-12-16)
+- **Ringkasan Perubahan:**
+  - Menghapus status legacy `'RETRY_SHIP'` dari loop `syncShopeeOrders()` di `src/shopee.js` (karena di Shopee Open Platform v2 hanya mendukung `UNPAID`, `READY_TO_SHIP`, `PROCESSED`, dll.).
+- **File yang Diubah:**
+  - `src/shopee.js`
+  - `UPDATE_LOG.md`
+- **Catatan Undo:** Tambahkan kembali `'RETRY_SHIP'` jika suatu saat diperlukan.
